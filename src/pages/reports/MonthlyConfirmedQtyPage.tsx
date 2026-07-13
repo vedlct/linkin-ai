@@ -12,7 +12,7 @@ import {
   monthlyConfirmedQtyMonthOptions,
   monthlyConfirmedQtySlotWiseColumns,
 } from "@/lib/monthly-confirmed-report-schema"
-import { monthlyConfirmedQtyReports } from "@/mock/monthly-confirmed-qty"
+import { useAppSelector } from "@/store/hooks"
 import type { MonthlyConfirmedQtyRow } from "@/types/reports"
 
 const tableColumnCount = monthlyConfirmedQtyMainTableColumns.length
@@ -168,6 +168,9 @@ function getCapacityHeaderClassName(index: number) {
 }
 
 export function MonthlyConfirmedQtyPage() {
+  const monthlyConfirmedQtyReports = useAppSelector(
+    (state) => state.monthlyConfirmed.reports
+  )
   const initialReport = monthlyConfirmedQtyReports[0]
   const initialParts = getReportParts(initialReport?.value ?? "")
   const currentYear = new Date().getFullYear()
@@ -389,7 +392,9 @@ export function MonthlyConfirmedQtyPage() {
                         >
                           {monthlyConfirmedQtyMainTableColumns.map((column) => (
                             <td key={`${activeReport.value}-${group.gg}-${row.sl}-${column.key}`} className={column.cellClassName}>
-                              {getMonthlyConfirmedQtyCellValue(row, column.key)}
+                              {column.key === "sl"
+                                ? String(index + 1)
+                                : getMonthlyConfirmedQtyCellValue(row, column.key)}
                             </td>
                           ))}
                         </tr>
@@ -561,3 +566,4 @@ export function MonthlyConfirmedQtyPage() {
     </div>
   )
 }
+
