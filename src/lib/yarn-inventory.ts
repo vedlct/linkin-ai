@@ -209,7 +209,6 @@ export function applyInspectionToInventory(input: {
 
   const previousCheckedQty = input.previousCheckedQty ?? 0
   const previousApprovedQty = input.previousApprovedQty ?? 0
-  const previousRejectedQty = input.previousRejectedQty ?? 0
   const nextReservedQty = Math.max(
     0,
     match.reservedQty + previousCheckedQty - input.checkedQty

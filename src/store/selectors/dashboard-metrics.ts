@@ -177,7 +177,7 @@ export function selectMerchandiseDashboardMetrics(
       "merch-4",
       "Ready for Production",
       state.merchandise.purchaseOrders.filter(
-        (po) => po.status === "Ready for Production"
+        (po) => po.status === "Sent to Knitting"
       ).length,
       "success"
     ),
@@ -300,7 +300,7 @@ export function selectLinkingDashboardMetrics(
   state: RootState
 ): DashboardMetric[] {
   const queueOrders = state.merchandise.purchaseOrders.filter(
-    (po) => po.status === "Linking" || po.status === "Finishing"
+    (po) => po.status === "Sent to Linking" || po.status === "Linking In Progress" || po.status === "Sent to Finishing" || po.status === "Finishing In Progress"
   ).length
 
   return [
@@ -329,7 +329,7 @@ export function selectFinishingDashboardMetrics(
   state: RootState
 ): DashboardMetric[] {
   const queueOrders = state.merchandise.purchaseOrders.filter(
-    (po) => po.status === "Finishing"
+    (po) => po.status === "Sent to Finishing" || po.status === "Finishing In Progress"
   ).length
 
   return [

@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/shared/empty-state"
 import { FileUploadField } from "@/components/shared/file-upload-field"
 import { demoStoreInspectionReports } from "@/mock/demo-data"
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import {
   RecordFormModal,
   type ModalFormField,
@@ -291,6 +292,12 @@ function getInventoryCsvRows(records: StoreInventoryRecord[]) {
       record.source,
     ]),
   ]
+}
+
+function getExportTable(title: string, rows: string[][]) {
+  const [columns = [], ...dataRows] = rows
+
+  return [{ title, columns, rows: dataRows }]
 }
 
 function getFallbackPurchaseOrder(matchedReceipt: StoreAccessoryReceipt): PurchaseOrder {
@@ -1370,7 +1377,15 @@ export function StoreReportsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Store Reports" />
+      <PageHeader
+        title="Store Reports"
+        actions={
+          <ReportExportButtons
+            reportTitle="Store Reports"
+            tables={getExportTable("Store Inventory", getInventoryCsvRows(inventoryRecords))}
+          />
+        }
+      />
 
       <section className="grid grid-cols-2 gap-4 md:grid-cols-4 2xl:grid-cols-8">
         <div className="rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
@@ -1484,20 +1499,13 @@ export function StoreAccessoriesInspectionReportPage() {
       <PageHeader
         title="Accessories Inspection Report"
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            className="rounded-2xl"
-            onClick={() =>
-              downloadCsv(
-                "store-accessories-inspection-report.csv",
-                getInspectionReportCsvRows(filteredReports)
-              )
-            }
-          >
-            <Download className="mr-1.5 size-4" />
-            Export
-          </Button>
+          <ReportExportButtons
+            reportTitle="Accessories Inspection Report"
+            tables={getExportTable(
+              "Accessories Inspection Report",
+              getInspectionReportCsvRows(filteredReports)
+            )}
+          />
         }
       />
 
@@ -1588,20 +1596,13 @@ export function StoreAccessoriesReceivingReportPage() {
       <PageHeader
         title="Accessories Receiving Report"
         actions={
-          <Button
-            type="button"
-            variant="outline"
-            className="rounded-2xl"
-            onClick={() =>
-              downloadCsv(
-                "store-accessories-receiving-report.csv",
-                getReceivingReportCsvRows(filteredReceipts)
-              )
-            }
-          >
-            <Download className="mr-1.5 size-4" />
-            Export
-          </Button>
+          <ReportExportButtons
+            reportTitle="Accessories Receiving Report"
+            tables={getExportTable(
+              "Accessories Receiving Report",
+              getReceivingReportCsvRows(filteredReceipts)
+            )}
+          />
         }
       />
 

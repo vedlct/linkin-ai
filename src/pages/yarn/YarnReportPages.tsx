@@ -6,6 +6,7 @@ import { DataTable } from "@/components/shared/data-table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { demoSwatchCards, demoYarnInspectionReports } from "@/mock/demo-data"
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { StatusBadge } from "@/components/shared/status-badge"
 
@@ -117,10 +118,54 @@ export function YarnTestReportPage() {
       )
     })
   }, [activeFilter, reports, searchQuery])
+  const exportTables = useMemo(
+    () => [
+      {
+        title: "Yarn Test Report",
+        columns: [
+          "PO Number",
+          "Batch No.",
+          "Quality",
+          "Elasticity",
+          "Moisture",
+          "Quantity Verification",
+          "Shade Match",
+          "Result",
+          "Inspection Date",
+          "Inspector",
+          "Test Report",
+          "Remarks",
+        ],
+        rows: filteredReports.map((report) => [
+          report.poNumber,
+          report.batchNumber,
+          report.quality,
+          report.elasticity,
+          report.moisture,
+          report.quantityVerification,
+          report.shadeMatch,
+          report.result,
+          report.inspectionDate,
+          report.inspector,
+          report.testReportName ?? "-",
+          report.remarks || "-",
+        ]),
+      },
+    ],
+    [filteredReports]
+  )
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Yarn Test Report" />
+      <PageHeader
+        title="Yarn Test Report"
+        actions={
+          <ReportExportButtons
+            reportTitle="Yarn Test Report"
+            tables={exportTables}
+          />
+        }
+      />
       <SearchFilterBar
         filters={["All Reports", "Pass", "Fail"]}
         activeFilter={activeFilter}
@@ -295,10 +340,44 @@ export function YarnSwatchPhysicalTestReportPage() {
       )
     })
   }, [activeFilter, records, searchQuery])
+  const exportTables = useMemo(
+    () => [
+      {
+        title: "Yarn Swatch Physical Test Report",
+        columns: [
+          "PO Number",
+          "Style Name",
+          "Yarn Type",
+          "Color",
+          "Status",
+          "Created",
+          "Notes",
+        ],
+        rows: filteredRecords.map((record) => [
+          record.poNumber,
+          record.styleName,
+          record.yarnType,
+          record.color,
+          record.status,
+          new Date(record.createdAt).toLocaleDateString(),
+          record.notes || "-",
+        ]),
+      },
+    ],
+    [filteredRecords]
+  )
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Yarn Swatch Physical Test Report" />
+      <PageHeader
+        title="Yarn Swatch Physical Test Report"
+        actions={
+          <ReportExportButtons
+            reportTitle="Yarn Swatch Physical Test Report"
+            tables={exportTables}
+          />
+        }
+      />
       <SearchFilterBar
         filters={["All Reports", "Generated", "Prepared", "Sent", "Approved"]}
         activeFilter={activeFilter}

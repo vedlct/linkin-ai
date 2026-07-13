@@ -513,11 +513,14 @@ export function getDesignRequestWorkflowColumns(
   metrics: Partial<PurchaseOrderWorkflowMetrics>
 ) {
   const baseColumns = getPurchaseOrderWorkflowColumns(metrics)
+  const visibleColumnKeys: readonly string[] = [
+    "sl",
+    ...merchandiserWorkflowColumnKeys,
+    ...designWorkflowColumnKeys,
+  ]
 
   return baseColumns.filter((column) =>
-    ["sl", ...merchandiserWorkflowColumnKeys, ...designWorkflowColumnKeys].includes(
-      column.key as string
-    )
+    visibleColumnKeys.includes(column.key as string)
   )
 }
 
@@ -525,14 +528,15 @@ export function getYarnPoListWorkflowColumns(
   metrics: Partial<PurchaseOrderWorkflowMetrics>
 ) {
   const baseColumns = getPurchaseOrderWorkflowColumns(metrics)
+  const visibleColumnKeys: readonly string[] = [
+    ...yarnPoListMerchandiserColumnKeys,
+    ...yarnPoListDesignColumnKeys,
+    ...yarnPoListYarnColumnKeys,
+  ]
 
   return [
     ...baseColumns.filter((column) =>
-      [
-        ...yarnPoListMerchandiserColumnKeys,
-        ...yarnPoListDesignColumnKeys,
-        ...yarnPoListYarnColumnKeys,
-      ].includes(column.key as string)
+      visibleColumnKeys.includes(column.key as string)
     ),
     {
       key: "remarks",

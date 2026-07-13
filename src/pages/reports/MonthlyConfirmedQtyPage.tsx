@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from "react"
 
 import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import {
   getMonthlyConfirmedQtyCapacityValue,
   getMonthlyConfirmedQtyCellValue,
@@ -195,6 +196,91 @@ export function MonthlyConfirmedQtyPage() {
   const hasOrderSummarySection = Boolean(
     activeReport?.footer && (activeReport.sourceSections?.includes("order_summary") ?? true)
   )
+  const exportTables = useMemo(() => {
+    if (!activeReport) {
+      return []
+    }
+
+    return [
+      {
+        title: activeReport.title,
+        columns: [
+          "Section",
+          ...monthlyConfirmedQtyMainTableColumns.map((column) => column.label),
+        ],
+        rows: groupedRows.flatMap((group) => [
+          ...group.rows.map((row) => [
+            `${group.gg} GG Section`,
+            ...monthlyConfirmedQtyMainTableColumns.map((column) =>
+              getMonthlyConfirmedQtyCellValue(row, column.key)
+            ),
+          ]),
+          [
+            `${group.gg} GG Summary`,
+            "",
+            "",
+            "",
+            "",
+            formatPcs(group.totalOrderQty),
+            ...Array.from({ length: 16 }, () => ""),
+            "AVE MIN/GG",
+            "",
+            "",
+            formatMin(group.totalMin),
+            `${group.averageMin} MIN`,
+          ],
+        ]),
+      },
+      ...(hasOrderSummarySection && activeReport.footer
+        ? [
+            {
+              title:
+                activeReport.footer.slotWiseTitle ||
+                "Slot Wise CFMD Order Qty + Total Minutes",
+              columns: monthlyConfirmedQtySlotWiseColumns.map((column) => column.label),
+              rows: [
+                ...activeReport.footer.slotWiseRows.map((row) =>
+                  monthlyConfirmedQtySlotWiseColumns.map((column) =>
+                    getMonthlyConfirmedQtySlotValue(row, column.key)
+                  )
+                ),
+                ...(activeReport.footer.slotWiseTotals
+                  ? [
+                      [
+                        "Total Qty",
+                        activeReport.footer.slotWiseTotals.totalQty || "-",
+                        "Total Minute",
+                        activeReport.footer.slotWiseTotals.totalMin || "-",
+                      ],
+                    ]
+                  : []),
+              ],
+            },
+            {
+              title: "GG / Qty Wise Capacity Per Month",
+              columns: monthlyConfirmedQtyCapacityColumns.map((column) => column.label),
+              rows: activeReport.footer.capacityRows.map((row) =>
+                monthlyConfirmedQtyCapacityColumns.map((column) =>
+                  getMonthlyConfirmedQtyCapacityValue(row, column.key)
+                )
+              ),
+            },
+            ...(activeReport.footer.preBookingLeftRows?.length
+              ? [
+                  {
+                    title: "Pre-Booked Qty Left To Utilize",
+                    columns: ["Label", "Qty"],
+                    rows: activeReport.footer.preBookingLeftRows.map((row) => [
+                      row.label,
+                      row.qty,
+                    ]),
+                  },
+                ]
+              : []),
+          ]
+        : []),
+    ]
+  }, [activeReport, groupedRows, hasOrderSummarySection])
 
   return (
     <div className="space-y-6">
@@ -202,6 +288,10 @@ export function MonthlyConfirmedQtyPage() {
         title="Month Wise Confirmed Qty"
         actions={
           <div className="flex flex-wrap items-center gap-3">
+            <ReportExportButtons
+              reportTitle={activeReport?.title ?? "Month Wise Confirmed Qty"}
+              tables={exportTables}
+            />
             <div className="flex items-center gap-2">
               <label
                 htmlFor="month-wise-confirmed-month"

@@ -7,6 +7,7 @@ import { DataTable } from "@/components/shared/data-table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { MetricCard } from "@/components/shared/metric-card"
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import {
   RecordFormModal,
   type ModalFormField,
@@ -138,6 +139,19 @@ export function ModuleFormPage({
       },
     ]
   }, [fields, openEditModal])
+  const exportTables = useMemo(
+    () => [
+      {
+        title,
+        columns: [...fields.map((field) => field.label), "Submitted"],
+        rows: records.map((record) => [
+          ...fields.map((field) => record[field.name] ?? ""),
+          record.submittedAt,
+        ]),
+      },
+    ],
+    [fields, records, title]
+  )
 
   const closeModal = useCallback(() => {
     setIsCreateModalOpen(false)
@@ -191,13 +205,16 @@ export function ModuleFormPage({
       <PageHeader
         title={title}
         actions={
-          <Button
-            type="button"
-            className="rounded-2xl"
-            onClick={openCreateModal}
-          >
-            {title}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ReportExportButtons reportTitle={title} tables={exportTables} />
+            <Button
+              type="button"
+              className="rounded-2xl"
+              onClick={openCreateModal}
+            >
+              {title}
+            </Button>
+          </div>
         }
       />
       {resolvedSummaryCards?.length ? (

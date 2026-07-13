@@ -3,6 +3,7 @@ import { useMemo, useState } from "react"
 import { DataTable, type DataTableColumn } from "@/components/shared/data-table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { mockUsers } from "@/mock/auth"
@@ -320,10 +321,61 @@ function ManagementPoDetailTrackerReport({
     ],
     []
   )
+  const exportTables = useMemo(
+    () => [
+      {
+        title,
+        columns: [
+          "SL",
+          "PO Number",
+          "Merchandise Name",
+          "Buyer",
+          "Style Name",
+          "Style Number",
+          "Quantity",
+          "Colors",
+          "CCD",
+          "Material Summary",
+          "ETA",
+          "Inventory Status",
+          "Inspection Status",
+          "PP Status",
+          "Shipment Sample",
+          "Progress (%)",
+          "Current Stage",
+          "Status",
+        ],
+        rows: filteredRows.map((row, index) => [
+          String(index + 1).padStart(2, "0"),
+          getOrderDisplayNo(row),
+          row.merchandiseName || "-",
+          row.buyer || "-",
+          getOrderDisplayStyle(row),
+          row.styleNo || "-",
+          formatNumber(getPurchaseOrderDisplayQty(row)),
+          row.color || "-",
+          getPurchaseOrderDisplayCcd(row) || "-",
+          `Yarn: ${formatNumber(row.materialSummary.yarnKg)} kg; Fabric: ${formatNumber(row.materialSummary.fabricKg)} kg; Accessories: ${formatNumber(row.materialSummary.accessoriesQty)} pcs`,
+          row.eta || "-",
+          row.inventoryStatus,
+          row.inspectionStatus,
+          getPurchaseOrderDisplayPpStatus(row) || "-",
+          getPurchaseOrderDisplayShipmentSample(row) || "-",
+          `${row.progress}%`,
+          row.currentStage,
+          row.status,
+        ]),
+      },
+    ],
+    [filteredRows, title]
+  )
 
   return (
     <div className="space-y-6">
-      <PageHeader title={title} />
+      <PageHeader
+        title={title}
+        actions={<ReportExportButtons reportTitle={title} tables={exportTables} />}
+      />
 
       <SearchFilterBar
         filters={filterOptions}

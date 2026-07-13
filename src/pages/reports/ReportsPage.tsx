@@ -1,5 +1,6 @@
 import { DataTable } from "@/components/shared/data-table"
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { mockUsers } from "@/mock/auth"
 import { poStatusToStage } from "@/components/shared/stage-tracker"
@@ -13,6 +14,12 @@ import { createPurchaseOrderWorkflowMetrics } from "@/lib/purchase-order-workflo
 import { workflowProgressByStatus } from "@/lib/workflow-status"
 import { useAppSelector } from "@/store/hooks"
 import type { PurchaseOrder } from "@/types/modules"
+
+function getWorkflowProgress(status: string) {
+  return workflowProgressByStatus[
+    status as keyof typeof workflowProgressByStatus
+  ] ?? 0
+}
 
 export function ReportsPage() {
   const purchaseOrders = useAppSelector((state) => state.merchandise.purchaseOrders)
@@ -52,10 +59,63 @@ export function ReportsPage() {
   const recentOrders = [...purchaseOrders]
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
     .slice(0, 6)
+  const exportTables = [
+    {
+      title: "Recent PO Overview",
+      columns: [
+        "SL",
+        "PO Number",
+        "Merchandise Name",
+        "Buyer",
+        "Style Name",
+        "Style Number",
+        "Quantity",
+        "Colors",
+        "CCD",
+        "Material Summary",
+        "Supplier",
+        "ETA",
+        "Inspection Status",
+        "Progress (%)",
+        "Current Stage",
+        "Status",
+      ],
+      rows: recentOrders.map((row, index) => {
+        const progress = getWorkflowProgress(String(row.status))
+
+        return [
+          String(index + 1).padStart(2, "0"),
+          getPurchaseOrderDisplayNo(row) || "-",
+          defaultMerchandiseName,
+          row.buyer || "-",
+          getPurchaseOrderDisplayStyle(row) || "-",
+          row.styleNo || "-",
+          Number(getPurchaseOrderDisplayQty(row)).toLocaleString("en-US"),
+          row.color || "-",
+          getPurchaseOrderDisplayCcd(row) || "-",
+          `Yarn: ${(row.totalYarnKg ?? 0).toLocaleString()} kg; Fabric: ${(row.totalFabricKg ?? 0).toLocaleString()} kg; Accessories: ${(row.totalAccessoriesQty ?? 0).toLocaleString()} pcs`,
+          workflowMetrics.yarnSupplierByPo[String(row.id)] || row.supplier || "-",
+          workflowMetrics.yarnEtaByPo[String(row.id)] || row.yarnEta || "-",
+          workflowMetrics.yarnInspectionStatusByPo[String(row.id)] || "Pending",
+          `${progress}%`,
+          poStatusToStage(String(row.status)),
+          row.status,
+        ]
+      }),
+    },
+  ]
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Management Dashboard" />
+      <PageHeader
+        title="Management Dashboard"
+        actions={
+          <ReportExportButtons
+            reportTitle="Management Dashboard"
+            tables={exportTables}
+          />
+        }
+      />
 
       <section className="grid grid-cols-2 gap-4 md:grid-cols-4 2xl:grid-cols-8">
         <div className="rounded-[1.5rem] border border-border/80 bg-card p-4 shadow-sm">
@@ -195,10 +255,7 @@ export function ReportsPage() {
               header: "Progress (%)",
               className: "min-w-[6.5rem]",
               render: (row) => {
-                const progress =
-                  workflowProgressByStatus[
-                    String(row.status) as keyof typeof workflowProgressByStatus
-                  ] ?? 0
+                const progress = getWorkflowProgress(String(row.status))
 
                 return (
                   <div className="space-y-1">

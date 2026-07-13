@@ -1,6 +1,6 @@
 import { Download, Eye, Pencil } from "lucide-react"
 import { useMemo, useState } from "react"
-import { useForm, useWatch } from "react-hook-form"
+import { useForm } from "react-hook-form"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,6 @@ import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { StatusBadge } from "@/components/shared/status-badge"
 import { applyInspectionToInventory } from "@/lib/yarn-inventory"
 import {
-  getPurchaseOrderDisplayStyle,
   getPurchaseOrderDisplayYarn,
   getResolvedPurchaseOrderBuyer,
 } from "@/lib/purchase-orders"
@@ -271,15 +270,10 @@ export function YarnBatchInspectionPage() {
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [testReportName, setTestReportName] = useState("")
 
-  const { register, handleSubmit, reset, setValue, control } =
+  const { register, handleSubmit, reset, setValue } =
     useForm<InspectionFormValues>({
       defaultValues: buildDefaultValues(),
     })
-
-  const watchedBatchId = useWatch({
-    control,
-    name: "batchId",
-  })
 
   const availableBatches = useMemo(
     () =>
@@ -323,16 +317,6 @@ export function YarnBatchInspectionPage() {
       )
     })
   }, [activeFilter, reports, searchQuery])
-
-  const selectedBatch = useMemo(
-    () => deliveryBatches.find((batch) => batch.id === watchedBatchId) ?? null,
-    [deliveryBatches, watchedBatchId]
-  )
-
-  const selectedOrder = useMemo(
-    () => purchaseOrders.find((order) => order.id === selectedBatch?.poId) ?? null,
-    [purchaseOrders, selectedBatch?.poId]
-  )
 
   const openCreateForm = () => {
     setEditingReport(null)

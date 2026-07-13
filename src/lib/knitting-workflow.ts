@@ -39,7 +39,7 @@ export function getKnittingWorkflowStageForPo({
   const hasProgress = progressEntries.some((entry) => entry.poId === po.id)
   const outputWeight = sumOutputWeightForPo(progressEntries, po.id)
 
-  if (po.status === "Linking" || po.status === "Finishing") {
+  if (po.status === "Sent to Linking" || po.status === "Linking In Progress" || po.status === "Sent to Finishing" || po.status === "Finishing In Progress") {
     return "Transfer"
   }
 

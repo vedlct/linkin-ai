@@ -489,11 +489,11 @@ export function MerchandiseStoreInventoryPage() {
             storeRecord?.supplier ||
             accessoriesOrder?.supplier ||
             relatedInventoryRecords[0]?.supplier ||
-            "—",
-          eta: storeRecord?.eta || accessoriesOrder?.expectedArrival || "—",
+            "â€”",
+          eta: storeRecord?.eta || accessoriesOrder?.expectedArrival || "â€”",
           inspectionStatus,
           inventoryStatus,
-          remarks: storeRecord?.remarks || "—",
+          remarks: storeRecord?.remarks || "â€”",
         }
       })
   }, [purchaseOrders, storeControllerRecords, storeInventoryRecords, supplierOrders])

@@ -63,6 +63,8 @@ import {
 } from "@/pages/yarn/YarnReportPages"
 import { YarnInventoryPage } from "@/pages/yarn/YarnModulePages"
 
+const basename = import.meta.env.BASE_URL === "/" ? "/" : import.meta.env.BASE_URL.replace(/\/$/, "")
+
 export const router = createBrowserRouter([
   {
     path: "/",
@@ -372,11 +374,6 @@ export const router = createBrowserRouter([
     path: "*",
     element: <NotFoundPage />,
   },
-])
-
-
-
-
-
-
-
+], {
+  basename,
+})

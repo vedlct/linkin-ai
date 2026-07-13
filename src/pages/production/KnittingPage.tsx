@@ -32,7 +32,7 @@ export function KnittingPage() {
   const progressEntries = useAppSelector((state) => state.knitting.dailyProgress)
   const stockMovements = useAppSelector((state) => state.yarnCheck.stockMovements)
   const queueOrders = purchaseOrders.filter(
-    (po) => po.status === "Ready for Production" || po.status === "Knitting"
+    (po) => po.status === "Sent to Knitting" || po.status === "Knitting In Progress"
   )
   const activeRequisitions = requisitions.filter(
     (requisition) => requisition.status !== "Issued"

@@ -36,10 +36,10 @@ export function LinkingPage() {
   }
 
   const queueOrders = purchaseOrders.filter(
-    (po) => po.status === "Linking" || po.status === "Finishing"
+    (po) => po.status === "Sent to Linking" || po.status === "Linking In Progress" || po.status === "Sent to Finishing" || po.status === "Finishing In Progress"
   )
   const trackerStage =
-    dailyReports.length > 0 && queueOrders.some((po) => po.status === "Finishing")
+    dailyReports.length > 0 && queueOrders.some((po) => po.status === "Sent to Finishing" || po.status === "Finishing In Progress")
       ? "Transfer"
       : dailyReports.length > 0
         ? "Daily Progress"

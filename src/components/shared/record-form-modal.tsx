@@ -62,9 +62,12 @@ export function RecordFormModal<T extends FieldValues>({
           {fields.map((field) => {
             const commonClassName =
               "w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
-            const registerResult = register(field.name as Path<T>, {
+            const registerOptions = {
               required: field.required ?? true,
               ...field.registerOptions,
+            } as RegisterOptions<T, Path<T>>
+            const registerResult = register(field.name as Path<T>, {
+              ...registerOptions,
             })
 
             return (

@@ -1,4 +1,5 @@
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import {
   bwslDislGaugeSectionSummaryRows,
   bwslDislGaugeSectionSummaryTotals,
@@ -8,9 +9,84 @@ import {
 } from "@/mock/bwsl-disl-production-summary"
 
 export function BwslDislProdSummeryPage() {
+  const exportTables = [
+    {
+      title: "Monthly Section-wise Production Summary 2026",
+      columns: ["Month", "Knitting", "Linking", "Packing", "Remarks"],
+      rows: [
+        ...bwslDislProductionSummaryRows.map((row) => [
+          row.month,
+          row.knitting,
+          row.linking,
+          row.packing,
+          row.remarks ?? "-",
+        ]),
+        ...bwslDislProductionSummaryTotals.map((row) => [
+          row.label,
+          row.knitting,
+          row.linking,
+          row.packing,
+          row.remarks ?? "-",
+        ]),
+      ],
+    },
+    {
+      title: "Monthly Gauge & Section Wise Production Report Summary 2026",
+      columns: [
+        "Month",
+        "Knitting 14,12,9GG",
+        "Knitting 3,5,7GG",
+        "Knitting Total",
+        "Linking 14,12,9GG",
+        "Linking 3,5,7GG",
+        "Linking Total",
+        "Pack 14,12,9GG",
+        "Pack 3,5,7GG",
+        "Pack Total",
+        "Remarks",
+      ],
+      rows: [
+        ...bwslDislGaugeSectionSummaryRows.map((row) => [
+          row.month,
+          row.knitting141299,
+          row.knitting357,
+          row.knittingTotal,
+          row.linking141299,
+          row.linking357,
+          row.linkingTotal,
+          row.pack141299,
+          row.pack357,
+          row.packTotal,
+          row.remarks ?? "-",
+        ]),
+        ...bwslDislGaugeSectionSummaryTotals.map((row) => [
+          row.label,
+          row.knitting141299,
+          row.knitting357,
+          row.knittingTotal,
+          row.linking141299,
+          row.linking357,
+          row.linkingTotal,
+          row.pack141299,
+          row.pack357,
+          row.packTotal,
+          row.remarks ?? "-",
+        ]),
+      ],
+    },
+  ]
+
   return (
     <div className="space-y-8">
-      <PageHeader title="BWSL&DISL Prod Summery" />
+      <PageHeader
+        title="BWSL&DISL Prod Summery"
+        actions={
+          <ReportExportButtons
+            reportTitle="BWSL DISL Production Summary"
+            tables={exportTables}
+          />
+        }
+      />
 
       {/* 
         Production Report

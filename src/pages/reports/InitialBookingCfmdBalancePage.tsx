@@ -2,6 +2,7 @@ import { Fragment, useMemo, useState } from "react"
 
 import { EmptyState } from "@/components/shared/empty-state"
 import { PageHeader } from "@/components/shared/page-header"
+import { ReportExportButtons } from "@/components/shared/report-export-buttons"
 import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { selectComputedBookingComparisonReport } from "@/lib/unified-order-data"
 import { useAppSelector } from "@/store/hooks"
@@ -257,10 +258,57 @@ export function InitialBookingCfmdBalancePage() {
   }, [activeFilter, groupedRows, searchQuery])
 
   const displayRows = useMemo(() => buildDisplayRows(filteredGroups), [filteredGroups])
+  const exportTables = useMemo(
+    () => [
+      {
+        title: computedBookingComparisonReport.title,
+        columns: [
+          "SL",
+          "Buyer Name",
+          "Type",
+          "Gauges",
+          ...monthColumns.map((month) => month.label),
+          "Total Qty",
+          "Remarks",
+        ],
+        rows: displayRows.map((row) => [
+          row.displaySerial,
+          row.displayBuyerName,
+          getCategoryLabel(row.category),
+          row.gauge,
+          ...monthColumns.map((month) => formatQtyValue(row.months[month.key]) || "-"),
+          formatQtyValue(row.totalQty) || "-",
+          row.remarks || "-",
+        ]),
+      },
+      ...computedBookingComparisonReport.summarySections.map((section) => ({
+        title: section.title,
+        columns: [
+          "Summary Label",
+          ...monthColumns.map((month) => month.label),
+          "Total Qty",
+        ],
+        rows: section.rows.map((row) => [
+          row.label,
+          ...monthColumns.map((month) => formatQtyValue(row.months[month.key]) || "-"),
+          formatQtyValue(row.totalQty) || "-",
+        ]),
+      })),
+    ],
+    [computedBookingComparisonReport, displayRows]
+  )
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Initial Booking + CFMD + Balance" />
+      <PageHeader
+        title="Initial Booking + CFMD + Balance"
+        actions={
+          <ReportExportButtons
+            reportTitle="Initial Booking CFMD Balance"
+            tables={exportTables}
+          />
+        }
+      />
 
       <div className="rounded-[1.75rem] border border-border/70 bg-card p-5 text-center shadow-sm">
         <p className="text-xs font-semibold uppercase tracking-[0.28em] text-muted-foreground">

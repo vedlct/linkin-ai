@@ -7,7 +7,6 @@ import {
   demoYarnSupplierOrders,
 } from "@/mock/demo-data"
 import type {
-  YarnBatchInspectionStatus,
   YarnCheckRequest,
   YarnDeliveryBatch,
   YarnSupplierOrder,

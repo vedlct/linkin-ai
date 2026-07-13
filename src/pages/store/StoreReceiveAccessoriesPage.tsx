@@ -382,7 +382,6 @@ export function StoreReceiveAccessoriesPage() {
       addNotification({
         id: createNotificationId(),
         title: `Accessories received: ${values.poNumber}`,
-        description: `${quantity} accessories units have been received from ${values.supplier.trim()} and inventory was updated.`,
         description: `${quantity} accessories units have been received from ${values.supplier.trim()} and reserved for inspection.`,
         time: "Just now",
         read: false,
