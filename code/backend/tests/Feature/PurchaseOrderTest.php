@@ -1,0 +1,232 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+class PurchaseOrderTest extends TestCase
+{
+    private string $token;
+
+    private int $buyerId;
+
+    private int $styleId;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        ['token' => $this->token] = $this->signIn('merch@linkin.ai', companyId: 1);
+
+        $this->buyerId = $this->makeBuyer();
+        $this->styleId = $this->makeStyle($this->buyerId);
+    }
+
+    public function test_an_order_gets_its_number_from_the_company_series(): void
+    {
+        $first = $this->createOrder();
+        $second = $this->createOrder();
+
+        $this->assertNotSame(
+            $first['po_number'],
+            $second['po_number'],
+            'Two orders must never be handed the same number.'
+        );
+    }
+
+    public function test_an_order_starts_in_the_first_status_of_the_first_stage(): void
+    {
+        $order = $this->createOrder();
+
+        $expected = DB::table('po_statuses as s')
+            ->join('po_stages as g', 'g.stage_id', '=', 's.stage_id')
+            ->orderBy('g.sequence_order')->orderBy('s.sequence_order')
+            ->value('s.status_code');
+
+        $this->assertSame($expected, $order['status']['code']);
+    }
+
+    public function test_a_buyer_supplied_number_is_kept(): void
+    {
+        $number = 'BUYER-'.$this->unique();
+
+        $order = $this->createOrder(['po_number' => $number]);
+
+        $this->assertSame($number, $order['po_number']);
+    }
+
+    public function test_the_same_number_cannot_be_used_twice_in_a_company(): void
+    {
+        $number = 'DUP-'.$this->unique();
+
+        $this->createOrder(['po_number' => $number]);
+
+        $this->assertRefused(
+            $this->postJson('/api/v1/orders', [
+                'po_number' => $number,
+                'buyer_id' => $this->buyerId,
+                'style_id' => $this->styleId,
+                'order_qty' => 10,
+            ], $this->as($this->token)),
+            'duplicate_order_number',
+            'Two orders sharing a number would make every later reference ambiguous.'
+        );
+    }
+
+    public function test_the_header_quantity_is_rolled_up_from_the_colour_and_size_lines(): void
+    {
+        $colourId = DB::table('colours')->value('colour_id');
+        $sizes = DB::table('sizes')->limit(2)->pluck('size_id');
+
+        $order = $this->createOrder([
+            'items' => [
+                ['colour_id' => $colourId, 'size_id' => $sizes[0], 'order_qty' => 600],
+                ['colour_id' => $colourId, 'size_id' => $sizes[1], 'order_qty' => 400],
+            ],
+        ]);
+
+        $this->assertEqualsWithDelta(
+            1000,
+            (float) $order['order_qty'],
+            0.01,
+            'The header total must follow from the breakdown, not be typed separately.'
+        );
+    }
+
+    public function test_a_computed_column_cannot_be_written(): void
+    {
+        // order_value is the confirmed quantity times the price — what the
+        // buyer actually committed to, not what was first indicated.
+        $order = $this->createOrder([
+            'order_qty' => 500,
+            'confirmed_qty' => 500,
+            'unit_price' => 12.5,
+        ]);
+
+        $this->assertEqualsWithDelta(6250, (float) $order['order_value'], 0.01);
+
+        $response = $this->putJson("/api/v1/orders/{$order['po_id']}", [
+            'order_value' => 999999,
+        ], $this->as($this->token));
+
+        $response->assertOk();
+        $this->assertEqualsWithDelta(
+            6250,
+            (float) $response->json('data.order_value'),
+            0.01,
+            'A value the database computes must not be overwritable through the API.'
+        );
+    }
+
+    public function test_an_order_can_be_edited_while_it_is_still_open(): void
+    {
+        $order = $this->createOrder();
+
+        $response = $this->putJson("/api/v1/orders/{$order['po_id']}", [
+            'remarks' => 'Buyer moved the delivery date.',
+            'delivery_date' => now()->addMonths(3)->toDateString(),
+        ], $this->as($this->token));
+
+        $response->assertOk()->assertJsonPath('data.remarks', 'Buyer moved the delivery date.');
+    }
+
+    public function test_an_order_that_has_started_work_cannot_be_withdrawn(): void
+    {
+        $order = $this->createOrder();
+
+        // Draft -> Created -> Sent to Design: the workflow does not allow
+        // jumping straight to design.
+        $this->advance($order['po_id'], 'CREATED');
+        $this->advance($order['po_id'], 'SENT_TO_DESIGN');
+
+        $this->assertRefused(
+            $this->deleteJson("/api/v1/orders/{$order['po_id']}", [], $this->as($this->token)),
+            'order_in_progress',
+            'Design is already working on it; withdrawing would strand their work.'
+        );
+    }
+
+    public function test_a_withdrawn_order_is_archived_not_erased(): void
+    {
+        $order = $this->createOrder();
+
+        $this->deleteJson("/api/v1/orders/{$order['po_id']}", [
+            'reason' => 'Buyer cancelled before work started.',
+        ], $this->as($this->token))->assertOk();
+
+        $row = DB::table('purchase_orders')->where('po_id', $order['po_id'])->first();
+
+        $this->assertNotNull($row, 'The row must survive so anything pointing at it still resolves.');
+        $this->assertNotNull($row->deleted_at, 'It must be archived.');
+        $this->assertStringContainsString('Buyer cancelled', $row->remarks);
+
+        $this->getJson("/api/v1/orders/{$order['po_id']}", $this->as($this->token))
+            ->assertStatus(404);
+    }
+
+    public function test_the_detail_carries_the_moves_the_order_has_made(): void
+    {
+        $order = $this->createOrder();
+
+        $this->advance($order['po_id'], 'CREATED');
+        $this->advance($order['po_id'], 'SENT_TO_DESIGN', 'Tech pack complete.');
+
+        $history = $this->getJson("/api/v1/orders/{$order['po_id']}", $this->as($this->token))
+            ->assertOk()
+            ->json('data.workflow_history');
+
+        $this->assertNotEmpty($history);
+        $this->assertSame('Sent to Design', end($history)['status']);
+        $this->assertSame('Merchandising User', end($history)['changed_by']);
+    }
+
+    public function test_a_read_only_role_cannot_create_an_order(): void
+    {
+        ['token' => $management] = $this->signIn('management@linkin.ai', companyId: 1);
+
+        $this->assertRefused(
+            $this->postJson('/api/v1/orders', [
+                'buyer_id' => $this->buyerId,
+                'order_qty' => 10,
+            ], $this->as($management)),
+            'module_forbidden',
+            'Management reads; it does not raise orders.'
+        );
+    }
+
+    public function test_search_finds_an_order_by_its_number(): void
+    {
+        $order = $this->createOrder();
+
+        $found = $this->getJson(
+            '/api/v1/orders?search='.urlencode($order['po_number']),
+            $this->as($this->token)
+        )->assertOk()->json('data');
+
+        $this->assertContains($order['po_number'], array_column($found, 'po_number'));
+    }
+
+    private function advance(int $orderId, string $toStatus, ?string $remarks = null): void
+    {
+        $this->postJson("/api/v1/orders/{$orderId}/advance", array_filter([
+            'to_status' => $toStatus,
+            'remarks' => $remarks,
+        ]), $this->as($this->token))->assertOk();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function createOrder(array $overrides = []): array
+    {
+        return $this->postJson('/api/v1/orders', array_merge([
+            'buyer_id' => $this->buyerId,
+            'style_id' => $this->styleId,
+            'order_type' => 'BULK',
+            'order_qty' => 1000,
+            'unit_price' => 10,
+            'delivery_date' => now()->addMonths(2)->toDateString(),
+        ], $overrides), $this->as($this->token))->assertCreated()->json('data');
+    }
+}
