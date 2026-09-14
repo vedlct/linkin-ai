@@ -84,6 +84,18 @@ class PurchaseOrder extends BaseModel
     }
 
     /**
+     * The merchandiser whose order this is.
+     *
+     * Who raised it, which in this building is who answers for it. The
+     * management report has a column for the name and had been filling it in
+     * from a list of demo users.
+     */
+    public function createdBy()
+    {
+        return $this->belongsTo(User::class, 'created_by', 'user_id');
+    }
+
+    /**
      * Every move this order has made, in order. Append-only: the sequence an
      * order actually passed through, including the moves that were reversed.
      */

@@ -1,39 +1,33 @@
 import type { AppModuleKey } from "@/types/auth"
 
+/**
+ * The sheets a person types into and comes back to, kept in their own browser.
+ *
+ * Deliberately short. This list once named thirty-odd keys — a parallel,
+ * make-believe version of work the real modules now do: a stock receipt typed
+ * here went into the typist's own browser and never reached the store. Those
+ * screens and their keys are gone.
+ *
+ * What is left is genuinely a draft: a sheet somebody is part-way through,
+ * where losing it on a refresh would be the only harm. Anything the rest of the
+ * building has to see goes to the server instead.
+ */
 export const moduleFormStorageKeys: Record<
   Exclude<AppModuleKey, "dashboard">,
   string[]
 > = {
-  merchandise: [
-    "form-merchandise-fetch-po",
-    "form-merchandise-yarn-request",
-    "form-merchandise-supplier-follow-up",
-    "form-merchandise-production-updates",
-    "form-merchandise-management-report",
-  ],
-  design: [
-    "form-design-request",
-    "form-design-consumption",
-    "form-design-reports",
-  ],
-  yarn: [
-    "form-yarn-po-intake",
-    "form-yarn-supplier-receipt",
-    "form-yarn-inspection",
-    "form-yarn-floor-delivery",
-    "form-yarn-management-report",
-  ],
-  store: [
-    "form-store-accessories-po",
-    "form-store-stock-receipt",
-    "form-store-inspection",
-    "form-store-floor-delivery",
-    "form-store-status-report",
-  ],
-  reports: ["form-report-po-tracker"],
+  design: ["form-design-reports"],
 
-  // Modules added with the Rev 3 work. Their forms are held on the server
-  // rather than in browser storage, so they have no keys here.
+  // The floor's own sheets: the requisitions and progress notes a supervisor
+  // types in across a shift.
+  production: ["form-linking-store-requisition", "form-finishing-daily-update"],
+
+  // Everything else holds its work on the server, where a second person can
+  // see it.
+  merchandise: [],
+  yarn: [],
+  store: [],
+  reports: [],
   sample: [],
   sourcing: [],
   budget: [],
@@ -41,18 +35,9 @@ export const moduleFormStorageKeys: Record<
   quality: [],
   capacity: [],
 
-  // The floor's own sheets. Kept here because these are the requisitions and
-  // progress notes a supervisor types in and comes back to.
-  production: [
-    "form-linking-store-requisition",
-    "form-finishing-daily-update",
-  ],
-
   // Administration keeps nothing in browser storage: a half-typed account is
   // not a draft worth restoring.
   admin: [],
 }
 
 export const allFormStorageKeys = Object.values(moduleFormStorageKeys).flat()
-
-

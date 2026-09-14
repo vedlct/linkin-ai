@@ -32,9 +32,17 @@ class Supplier extends BaseModel
 
     /**
      * Foreign suppliers are paid by letter of credit, local ones by transfer.
+     *
+     * Decided by country, not by supplier_type — that column says what a
+     * supplier sells (Yarn, Accessories, Both) and can never hold 'Foreign',
+     * which is what this method used to compare it against. It therefore
+     * answered false for every supplier in the database. vw_pi_approval_queue
+     * has always read the country; this now agrees with it, and the payment
+     * method a commercial user is offered follows from the same rule the
+     * approval screen shows.
      */
     public function isForeign(): bool
     {
-        return $this->supplier_type === 'Foreign';
+        return $this->country !== null && $this->country !== 'Bangladesh';
     }
 }

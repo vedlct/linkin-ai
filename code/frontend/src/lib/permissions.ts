@@ -1,10 +1,16 @@
 import {
+  Banknote,
   BarChart3,
   Boxes,
   Cable,
   CalendarDays,
   CheckCircle,
+  ClipboardCheck,
+  CircleDollarSign,
   ClipboardList,
+  Cog,
+  FileSignature,
+  Gavel,
   Package,
   FileSearch,
   Gauge,
@@ -19,9 +25,11 @@ import {
   ScanSearch,
   Settings,
   ShieldCheck,
+  Ship,
   ShoppingBag,
   Truck,
   UserCog,
+  Wallet,
   Warehouse,
 } from "lucide-react"
 
@@ -79,54 +87,59 @@ export const dashboardNavigation: NavigationItem[] = [
     module: "merchandise",
     allowedRoles: ["super_admin", "merchandising_user"],
     children: [
-      { label: "Dashboard", to: "/merchandise/dashboard", icon: Gauge, comingSoon: true },
+      { label: "Dashboard", to: "/merchandise/dashboard", icon: Gauge },
       { label: "PO List", to: "/merchandise", icon: List },
       { label: "Read a Buyer PO", to: "/merchandise/po-documents", icon: ScanText },
-      { label: "Pre-booking", to: "/merchandise/pre-booking", icon: Layers3, comingSoon: true },
-      { label: "Sourcing", to: "/merchandise/sourcing", icon: ShoppingBag, comingSoon: true },
-      { label: "Supplier", to: "/merchandise/supplier", icon: ShoppingBag, comingSoon: true },
+      // Buyers, suppliers, styles and materials. Everything else points at
+      // them, so nothing can be recorded until they exist.
+      { label: "Master Data", to: "/merchandise/masters", icon: Boxes },
+      { label: "Pre-booking", to: "/merchandise/pre-booking", icon: Layers3 },
+      { label: "Sourcing", to: "/merchandise/sourcing", icon: ShoppingBag },
+      { label: "Supplier", to: "/merchandise/supplier", icon: ShoppingBag },
       {
         label: "Production",
         to: "/merchandise/production",
-        comingSoon: true,
         icon: ClipboardList,
       },
       {
         label: "Inventory",
         to: "/merchandise/inventory",
-        comingSoon: true,
         icon: Boxes,
         children: [
-          { label: "Yarn", to: "/merchandise/inventory/yarn", icon: Cable, comingSoon: true },
-          { label: "Store", to: "/merchandise/inventory/store", icon: Package, comingSoon: true },
+          { label: "Yarn", to: "/merchandise/inventory/yarn", icon: Cable },
+          { label: "Store", to: "/merchandise/inventory/store", icon: Package },
         ],
       },
-      { label: "Shipment", to: "/merchandise/shipment", icon: Truck, comingSoon: true },
-      { label: "Report", to: "/merchandise/report", icon: BarChart3, comingSoon: true },
+      { label: "Shipment", to: "/merchandise/shipment", icon: Truck },
+      { label: "Report", to: "/merchandise/report", icon: BarChart3 },
+      // Still scaffolding: a page of headings describing settings that do not
+      // exist yet. Greyed out rather than removed, because the client's screens
+      // table names it and its absence would read as an oversight.
       { label: "Settings", to: "/merchandise/settings", icon: Settings, comingSoon: true },
     ],
   },
   {
     label: "Design",
     to: "/design/dashboard",
-    comingSoon: true,
     icon: Palette,
     module: "design",
     allowedRoles: ["super_admin", "design_user"],
     children: [
-      { label: "Dashboard", to: "/design/dashboard", icon: Gauge, comingSoon: true },
+      // All three read the same consumption sheets from the server, filtered to
+      // whose move it is: everything, Design's queue, and the ones handed back
+      // to merchandising.
+      { label: "Dashboard", to: "/design/dashboard", icon: Gauge },
       {
         label: "Consumption Required",
         to: "/design/request-consumption",
-        comingSoon: true,
         icon: ClipboardList,
       },
       {
         label: "Submitted PO List",
         to: "/design/submitted-po-list",
-        comingSoon: true,
         icon: CheckCircle,
       },
+      // These two are still scaffolding — a draft sheet and a page of headings.
       { label: "Reports", to: "/design/reports", icon: BarChart3, comingSoon: true },
       { label: "Settings", to: "/design/settings", icon: Settings, comingSoon: true },
     ],
@@ -134,40 +147,118 @@ export const dashboardNavigation: NavigationItem[] = [
   {
     label: "Yarn",
     to: "/yarn/dashboard",
-    comingSoon: true,
     icon: Cable,
     module: "yarn",
     allowedRoles: ["super_admin", "yarn_user"],
+    // In the order the work happens: ask, buy, receive, inspect, get the shade
+    // approved, and only then send it up.
     children: [
-      { label: "Dashboard", to: "/yarn/dashboard", icon: Gauge, comingSoon: true },
-      { label: "PO List", to: "/yarn/po-list", icon: List, comingSoon: true },
-      { label: "Inspection", to: "/yarn/inspection", icon: FileSearch, comingSoon: true },
-      { label: "Swatch Card", to: "/yarn/swatch-card", icon: CheckCircle, comingSoon: true },
-      { label: "Report", to: "/yarn/report", icon: BarChart3, comingSoon: true },
-      { label: "Inventory", to: "/yarn/inventory", icon: Boxes, comingSoon: true },
-      { label: "Requisition", to: "/yarn/requisition", icon: CheckCircle, comingSoon: true },
-      { label: "Receive Yarn", to: "/yarn/receipt", icon: Truck, comingSoon: true },
+      { label: "Dashboard", to: "/yarn/dashboard", icon: Gauge },
+      { label: "Requisition", to: "/yarn/requisition", icon: CheckCircle },
+      { label: "PO List", to: "/yarn/po-list", icon: List },
+      { label: "Receive Yarn", to: "/yarn/receipt", icon: Truck },
+      { label: "Inspection", to: "/yarn/inspection", icon: FileSearch },
+      { label: "Swatch Card", to: "/yarn/swatch-card", icon: CheckCircle },
+      { label: "Report", to: "/yarn/report", icon: BarChart3 },
+      { label: "Inventory", to: "/yarn/inventory", icon: Boxes },
+      { label: "Issue to Floor", to: "/yarn/issue-to-knitting", icon: Truck },
     ],
   },
   {
     label: "Store",
     to: "/store",
-    comingSoon: true,
     icon: Warehouse,
     module: "store",
     allowedRoles: ["super_admin", "store_user"],
+    // In the order the work happens: what is expected, what arrived, whether it
+    // is any good, what the floors want, what is left.
     children: [
-      { label: "Dashboard", to: "/store", icon: Gauge, comingSoon: true },
-      { label: "PO List", to: "/store/po-list", icon: ClipboardList, comingSoon: true },
-      {
-        label: "Receive Accessories",
-        to: "/store/receive-accessories",
-        comingSoon: true,
-        icon: Truck,
-      },
-      { label: "Inspection", to: "/store/inspection", icon: FileSearch, comingSoon: true },
-      { label: "Inventory", to: "/store/inventory", icon: Boxes, comingSoon: true },
-      { label: "Reports", to: "/store/reports", icon: Truck, comingSoon: true },
+      { label: "Dashboard", to: "/store", icon: Gauge },
+      { label: "PO List", to: "/store/po-list", icon: ClipboardList },
+      { label: "Receive Accessories", to: "/store/receive-accessories", icon: Truck },
+      { label: "Inspection", to: "/store/inspection", icon: FileSearch },
+      { label: "Floor Requests", to: "/store/requisitions", icon: ClipboardList },
+      { label: "Inventory", to: "/store/inventory", icon: Boxes },
+      { label: "Reports", to: "/store/reports", icon: Truck },
+    ],
+  },
+  {
+    // The document half of the gate: a Performa Invoice is raised, priced and
+    // sent here. Merchandising and sourcing both hold the module; neither can
+    // decide on what they send, which is the separation the whole control rests
+    // on.
+    label: "Sourcing",
+    to: "/sourcing/dashboard",
+    icon: ShoppingBag,
+    module: "sourcing",
+    allowedRoles: ["super_admin", "merchandising_user", "sourcing_user"],
+    children: [
+      { label: "Dashboard", to: "/sourcing/dashboard", icon: Gauge },
+      // Q17 — the store is checked before anything is bought, so the
+      // requirement comes before the invoice in the menu as well as in the work.
+      { label: "Requirements", to: "/sourcing/requirements", icon: Boxes },
+      { label: "Performa Invoices", to: "/sourcing/invoices", icon: FileSearch },
+    ],
+  },
+  {
+    // The control the client asked for in Rev 3: no money reaches a supplier
+    // without GM Boss having approved the price against a ceiling. Management
+    // holds the module read-only — the database grants it that way — so the
+    // same screens show without the buttons doing anything.
+    label: "Budget",
+    to: "/budget/dashboard",
+    icon: Wallet,
+    module: "budget",
+    allowedRoles: ["super_admin", "gm_boss", "management_user"],
+    children: [
+      { label: "Dashboard", to: "/budget/dashboard", icon: Gauge },
+      { label: "Budgets", to: "/budget/ceilings", icon: Wallet },
+      { label: "PI Approvals", to: "/budget/approvals", icon: Gavel },
+      { label: "Decision Record", to: "/budget/decisions", icon: NotebookText },
+      { label: "Exchange Rates", to: "/budget/exchange-rates", icon: CircleDollarSign },
+    ],
+  },
+  {
+    // After the price is approved: the money out and the goods in. A separate
+    // module and a separate role from both the negotiation and the approval —
+    // the person who releases a payment is neither of the other two.
+    label: "Commercial",
+    to: "/commercial/dashboard",
+    icon: Banknote,
+    module: "commercial",
+    allowedRoles: ["super_admin", "commercial_user"],
+    children: [
+      { label: "Dashboard", to: "/commercial/dashboard", icon: Gauge },
+      { label: "Payments", to: "/commercial/payments", icon: Banknote },
+      { label: "Letters of Credit", to: "/commercial/letters-of-credit", icon: FileSignature },
+      { label: "Goods Receipts", to: "/commercial/goods-receipts", icon: Truck },
+      // The selling half: documents out, proceeds back.
+      { label: "Exports", to: "/commercial/exports", icon: Ship },
+    ],
+  },
+  {
+    // Machine minutes by gauge and month. A machine serves one gauge and
+    // cannot be re-pointed, so the plan is per gauge — free machines at 12
+    // gauge are no help to an order that needs 7.
+    label: "Capacity",
+    to: "/capacity/planning",
+    icon: Cog,
+    module: "capacity",
+    allowedRoles: ["super_admin", "merchandising_user", "management_user"],
+    children: [{ label: "Planning Board", to: "/capacity/planning", icon: CalendarDays }],
+  },
+  {
+    // One inspection register rather than an inspection screen inside each
+    // department — which is what lets the defect trend be read across the
+    // factory. Q32: QC holds a login of its own.
+    label: "Quality",
+    to: "/quality/dashboard",
+    icon: ShieldCheck,
+    module: "quality",
+    allowedRoles: ["super_admin", "qc_user"],
+    children: [
+      { label: "Inspections", to: "/quality/dashboard", icon: ClipboardCheck },
+      { label: "Defect Analysis", to: "/quality/defects", icon: BarChart3 },
     ],
   },
   {
@@ -210,40 +301,38 @@ export const dashboardNavigation: NavigationItem[] = [
           { label: "Store Issue Log", to: "/production/finishing/issuance", icon: Truck },
         ],
       },
+      // The two that cut across the floors rather than belonging to one.
+      { label: "Floor Hand-overs", to: "/production/transfers", icon: Truck },
+      { label: "Stock Ledger", to: "/production/ledger", icon: BarChart3 },
     ],
   },
   {
     label: "Management",
     to: "/management",
-    comingSoon: true,
     icon: BarChart3,
     module: "reports",
     allowedRoles: ["super_admin", "management_user"],
     children: [
-      { label: "Dashboard", to: "/management", icon: Gauge, comingSoon: true },
-      { label: "PO Tracker", to: "/management/po-tracker", icon: ScanSearch, comingSoon: true },
+      { label: "Dashboard", to: "/management", icon: Gauge },
+      { label: "PO Tracker", to: "/management/po-tracker", icon: ScanSearch },
       {
         label: "Booking + CFMD + Balance",
         to: "/management/booking-cfmd-balance",
-        comingSoon: true,
         icon: Boxes,
       },
       {
         label: "Order Summary",
         to: "/management/order-booking-summary",
-        comingSoon: true,
         icon: NotebookText,
       },
       {
         label: "BWSL&DISL Prod Summery",
         to: "/management/bwsl-disl-prod-summery",
-        comingSoon: true,
         icon: Factory,
       },
       {
         label: "Month Wise Confirmed Qty",
         to: "/management/month-wise-confirmed-qty",
-        comingSoon: true,
         icon: CalendarDays,
       },
     ],

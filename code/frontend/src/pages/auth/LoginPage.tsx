@@ -7,7 +7,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { setSession } from "@/features/auth/auth-slice"
 import { getDefaultRoute } from "@/lib/permissions"
-import { mockUsers } from "@/mock/auth"
+import { DEMO_PASSWORD, demoAccounts } from "@/lib/demo-accounts"
 import { useLoginMutation } from "@/services/linkin-api"
 import { useAppDispatch } from "@/store/hooks"
 import type { LoginPayload } from "@/types/auth"
@@ -120,27 +120,32 @@ export function LoginPage() {
           <Link to="/forgot-password" className="text-primary hover:underline">
             Forgot password?
           </Link>
-          <span className="text-muted-foreground">{mockUsers.length} demo users available</span>
+          <span className="text-muted-foreground">
+            {demoAccounts.length} demo accounts
+          </span>
         </div>
         <div className="mt-6 rounded-[1.5rem] bg-secondary/60 p-4 text-xs leading-6 text-muted-foreground">
           <p className="font-medium text-foreground">Demo accounts</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {mockUsers.map((user) => (
+            {demoAccounts.map((account) => (
               <button
-                key={user.id}
+                key={account.email}
                 type="button"
+                title={account.role}
                 className="rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs transition hover:border-primary/40 hover:text-foreground"
                 onClick={() => {
-                  setValue("email", user.email, { shouldDirty: true })
-                  setValue("password", user.password, { shouldDirty: true })
+                  setValue("email", account.email, { shouldDirty: true })
+                  setValue("password", DEMO_PASSWORD, { shouldDirty: true })
                 }}
               >
-                {user.email}
+                {account.role}
               </button>
             ))}
           </div>
           <p className="mt-3">
-            Password: <span className="font-medium text-foreground">password123</span>
+            {/* Read from the same constant the buttons fill in with, so the
+                printed password cannot drift from the one that works. */}
+            Password: <span className="font-medium text-foreground">{DEMO_PASSWORD}</span>
           </p>
         </div>
       </div>

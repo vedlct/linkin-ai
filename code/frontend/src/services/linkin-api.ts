@@ -7,15 +7,8 @@ import {
   type CreateOrderRequest,
 } from "@/lib/adapters/purchase-order"
 import { clearSession, loadSession, saveSession } from "@/lib/session"
-import { getPurchaseOrders } from "@/lib/purchase-orders"
-import {
-  dashboardMetrics,
-  inventoryAlerts,
-  moduleSummaries,
-  recentActivities,
-  yarnInspectionRecords,
-} from "@/mock/modules"
 import { appModuleKeys } from "@/types/auth"
+import type { PurchaseOrder } from "@/types/modules"
 import type {
   AppModuleKey,
   ForgotPasswordPayload,
@@ -583,9 +576,2032 @@ export type ReferenceOption = {
   label?: string
   /** Present on the sets that hang off a buyer — styles and brands. */
   buyer_id?: number
+  /**
+   * Present on materials.
+   *
+   * An item already knows what it is counted in, so a delivery line takes the
+   * unit from the item rather than asking — a form that asks twice is a form
+   * that can disagree with itself.
+   */
+  uom_id?: number
 }
 
 export type ReferenceData = Record<string, ReferenceOption[]>
+
+// ---------------------------------------------------------------- the budget
+//
+// A ceiling per buyer, style and stage, and the supplier invoices checked
+// against it. Three of the four figures on a budget are never typed by anybody:
+// committed follows from approvals, spent from payments, and remaining is
+// generated from both — so nothing here is ever sent back to the server.
+
+export type BudgetHealth = "Not Set" | "Healthy" | "Warning" | "Critical" | "Exhausted"
+
+export type BudgetStage = "SAMPLE" | "BULK"
+
+export type BudgetRow = {
+  id: number
+  budget_no: string | null
+  buyer: string | null
+  buyer_id: number | null
+  style_no: string | null
+  style_name: string | null
+  style_id: number | null
+  season: string | null
+  budget_type: BudgetStage
+  currency: string
+  allocated: number
+  committed: number
+  spent: number
+  remaining: number
+  utilisation_pct: number
+  health: BudgetHealth
+  status: string
+  allocated_by: string | null
+  allocated_at: string | null
+}
+
+/** One move of a ceiling: the figure before, the figure after, and why. */
+export type BudgetRevisionRow = {
+  id: number
+  revision_no: number
+  previous_amount: number
+  new_amount: number
+  delta: number
+  reason: string
+  revised_by: string | null
+  revised_at: string | null
+}
+
+export type BudgetDetail = BudgetRow & {
+  valid_from: string | null
+  valid_to: string | null
+  remarks: string | null
+  revisions: BudgetRevisionRow[]
+  invoices: Array<{
+    id: number
+    pi_no: string
+    supplier: string | null
+    currency: string
+    amount: number
+    amount_usd: number | null
+    status: string
+    pi_date: string | null
+  }>
+}
+
+export type BudgetTotals = {
+  currency: string
+  budget_count: number
+  allocated: number
+  committed: number
+  spent: number
+  remaining: number
+  health: Record<BudgetHealth, number>
+  awaiting_decision: number
+}
+
+export type FxRateRow = {
+  id: number
+  currency_code: string
+  rate_to_usd: number
+  effective_from: string | null
+  effective_to: string | null
+  source: string | null
+  entered_by: string | null
+  is_current: boolean
+}
+
+export type SupplierPiStatus =
+  | "Draft"
+  | "Submitted"
+  | "Pending Approval"
+  | "Approved"
+  | "Rejected"
+  | "Payment In Progress"
+  | "Paid"
+  | "Received"
+  | "Closed"
+  | "Cancelled"
+
+export type SupplierPiRow = {
+  id: number
+  pi_no: string
+  supplier_ref: string | null
+  supplier: string | null
+  supplier_id: number
+  supplier_origin: "Local" | "Foreign"
+  buyer: string | null
+  style_no: string | null
+  stage: BudgetStage
+  currency: string
+  amount: number
+  /** Frozen at approval; null while the invoice is still waiting. */
+  amount_usd: number | null
+  fx_rate_used: number | null
+  budget_no: string | null
+  budget_id: number | null
+  budget_remaining: number | null
+  pi_date: string | null
+  expected_delivery: string | null
+  status: SupplierPiStatus
+  line_count: number
+}
+
+export type SupplierPiLineRow = {
+  id: number
+  requirement_id: number | null
+  material_id: number
+  material: string | null
+  colour: string | null
+  uom: string | null
+  description: string | null
+  quantity: number
+  unit_price: number
+  line_amount: number
+  received_qty: number
+  pending_qty: number
+  remarks: string | null
+}
+
+export type PiDecisionRow = {
+  id: number
+  attempt_no: number
+  decision: "Approved" | "Rejected"
+  amount: number
+  currency: string
+  fx_rate_used: number
+  amount_usd: number
+  budget_remaining_before: number | null
+  budget_remaining_after: number | null
+  decision_date: string | null
+  approved_by: string | null
+  remarks: string | null
+  rejection_reason: string | null
+}
+
+export type SupplierPiDetail = SupplierPiRow & {
+  po_number: string | null
+  valid_until: string | null
+  payment_terms: string | null
+  delivery_terms: string | null
+  remarks: string | null
+  rejection_reason: string | null
+  created_by: string | null
+  replaces: {
+    id: number
+    pi_no: string
+    amount: number
+    currency: string
+    rejection_reason: string | null
+  } | null
+  lines: SupplierPiLineRow[]
+  decisions: PiDecisionRow[]
+}
+
+/**
+ * What the ceiling makes of an invoice today.
+ *
+ * Worked out at the moment the screen is drawn rather than stored, because a
+ * rate entered this morning must move the figure before anybody approves
+ * against yesterday's.
+ */
+export type BudgetCheck = {
+  rate_today: number | null
+  amount_usd_today: number | null
+  budget_allocated: number | null
+  budget_remaining_after: number | null
+  budget_check: "Within budget" | "Over budget" | "No budget set" | "No exchange rate"
+}
+
+export type PiQueueRow = SupplierPiRow & BudgetCheck & { days_waiting: number | null }
+
+export type PiApprovalView = SupplierPiDetail & BudgetCheck
+
+export type SupplierPiLinePayload = {
+  requirement_id?: number | null
+  material_id: number
+  colour_id?: number | null
+  uom_id?: number | null
+  description?: string | null
+  quantity: number
+  unit_price: number
+  remarks?: string | null
+}
+
+// -------------------------------------------------------- the pre-booking
+//
+// Capacity promised to a buyer before firm orders exist. Two quantities are
+// kept apart on purpose: declared_confirmed_qty is what somebody said the buyer
+// would confirm, linked_qty is what the orders raised against it actually come
+// to, and reconciliation_gap is the difference. A booking where those disagree
+// is the row the variance report exists to surface.
+
+export type BookingConversion =
+  | "Open"
+  | "Part Converted"
+  | "Converted"
+  | "Over Converted"
+  | "Cancelled"
+  | "No Quantity"
+
+export type PreBookingRow = {
+  id: number
+  booking_no: string | null
+  buyer: string | null
+  buyer_id: number
+  style_no: string | null
+  style_id: number | null
+  season: string | null
+  /** The "GG" column on the client's own pre-booking sheet. */
+  gauge: string | null
+  booking_month: string | null
+  booking_qty: number
+  declared_confirmed_qty: number
+  linked_qty: number
+  balance_qty: number
+  reconciliation_gap: number
+  conversion_pct: number
+  conversion: BookingConversion
+  order_count: number | null
+  inspection_date: string | null
+  status: string
+  sample_status: string | null
+  remarks: string | null
+  created_by: string | null
+}
+
+export type PreBookingDetail = PreBookingRow & {
+  orders: Array<{
+    po_id: number
+    po_number: string
+    confirmed_qty: number
+    applied_qty: number
+    order_date: string | null
+    linked_at: string | null
+  }>
+}
+
+export type PreBookingTotals = {
+  bookings: number
+  booked_qty: number
+  linked_qty: number
+  declared_confirmed_qty: number
+  open_qty: number
+  conversion_pct: number
+  conversion: Record<string, number>
+}
+
+// ----------------------------------------------------- the management reports
+//
+// Each is a database view read straight through, so the figure on the screen is
+// the figure in the export and the figure quoted in the meeting.
+
+export type PoTrackerRow = Record<string, string | number | null>
+export type OrderSummaryRow = Record<string, string | number | null>
+export type MonthlyConfirmedRow = Record<string, string | number | null>
+export type ProductionSummaryRow = Record<string, string | number | null>
+
+export type BookingVarianceRow = {
+  booking_id: number
+  company_code: string
+  booking_no: string | null
+  buyer_name: string
+  season_code: string | null
+  gauge_code: string | null
+  booking_month: string
+  booking_qty: number
+  declared_confirmed_qty: number
+  linked_order_qty: number
+  actual_balance_qty: number
+  reconciliation_gap: number
+  conversion_pct: number
+  status: string
+  sample_status: string | null
+  final_sample_round: number | null
+  inspection_date: string | null
+}
+
+export type ManagementDashboard = {
+  active_orders?: number
+  overdue_orders?: number
+  total_confirmed_qty?: number
+  samples_with_buyer?: number
+  pis_awaiting_approval?: number
+  budget_remaining_usd?: number
+  budgets_exhausted?: number
+  requirements_uncovered?: number
+  payments_pending?: number
+  lcs_expiring_soon?: number
+  orders_awaiting_review?: number
+  capacity_months_overbooked?: number
+  low_stock_items?: number
+}
+
+// ------------------------------------------- the container, and its contents
+//
+// The loading list is not paperwork. The quality block on release reads it —
+// a shipment carrying an order with an outstanding failed inspection is
+// refused, and it finds those orders through the items.
+
+export type ShipmentStatus =
+  | "Planned"
+  | "Ready"
+  | "Shipped"
+  | "In Transit"
+  | "Delivered"
+  | "Cancelled"
+
+export type ShipmentItemRow = {
+  id: number
+  po_id: number
+  po_number: string | null
+  style_no: string | null
+  confirmed_qty: number | null
+  po_item_id: number | null
+  shipped_qty: number
+  carton_count: number | null
+  remarks: string | null
+}
+
+export type ShipmentRow = {
+  id: number
+  shipment_no: string
+  buyer_id: number
+  buyer: string | null
+  shipment_mode: string
+  invoice_no: string | null
+  bl_awb_no: string | null
+  container_no: string | null
+  port_of_loading: string | null
+  port_of_discharge: string | null
+  planned_ship_date: string | null
+  actual_ship_date: string | null
+  /** Kept by the database from the two dates; nobody types over a delay. */
+  delay_days: number | null
+  eta_destination: string | null
+  /** A trigger's roll-up of the loading list. */
+  total_qty: number
+  total_cartons: number | null
+  gross_weight_kg: number | null
+  currency_code: string | null
+  invoice_value: number | null
+  status: ShipmentStatus
+  remarks: string | null
+  items: ShipmentItemRow[] | null
+}
+
+export type ShipmentSummary = {
+  planned: number
+  ready: number
+  despatched: number
+  qty_booked: number
+  /** A sailing that has come and gone with the container still here. */
+  past_their_sailing: number
+}
+
+// ---------------------------------------- the screen everybody lands on
+//
+// Every figure comes from one view in the database — the same one management's
+// reports read — so the number on the front page and the number in the report
+// are one number.
+
+export type DashboardMetrics = {
+  active_orders: number
+  overdue_orders: number
+  total_confirmed_qty: number
+  samples_with_buyer: number
+  pis_awaiting_approval: number
+  budget_remaining_usd: number
+  budgets_exhausted: number
+  requirements_uncovered: number
+  payments_pending: number
+  lcs_expiring_soon: number
+  orders_awaiting_review: number
+  capacity_months_overbooked: number
+  low_stock_items: number
+}
+
+export type DashboardActivity = {
+  id: number
+  po_number: string
+  buyer: string | null
+  /** Null on the first move: an order does not come from anywhere. */
+  from_status: string | null
+  to_status: string
+  tone: string
+  changed_by: string | null
+  changed_at: string
+  remarks: string | null
+}
+
+export type DashboardOrderRow = {
+  po_id: number
+  po_number: string
+  buyer: string | null
+  style: string | null
+  status: string | null
+  quantity: number
+  delivery_date: string | null
+}
+
+export type DashboardPayload = {
+  metrics: DashboardMetrics
+  /** What actually happened, newest first, read from the workflow history. */
+  activity: DashboardActivity[]
+  orders: DashboardOrderRow[]
+}
+
+// ---------------------------------------- the merchandiser's own working figures
+//
+// Counted by the database, not by the browser. The order list is paged, and a
+// screen that counts the page it was handed reports on fifty orders while
+// calling the number a total.
+
+export type MerchandisePipelineRow = {
+  stage: string
+  /** The module whose people have to act next. */
+  owner: string
+  owner_key: string
+  orders: number
+  qty: number
+  /** Merchandising raised it, but it is not merchandising's move. */
+  waiting_on_somebody_else: boolean
+}
+
+export type MerchandiseSummary = {
+  open_orders: number
+  styles: number
+  confirmed_qty: number
+  balance_qty: number
+  /** Open, and the date they were promised for has gone. */
+  past_their_date: number
+  due_this_month: number
+  waiting_on_others: number
+  pipeline: MerchandisePipelineRow[]
+  /** Never padded: a short list is shown short. */
+  new_orders: PurchaseOrder[]
+  due_this_month_orders: PurchaseOrder[]
+}
+
+// -------------------------------- what the rest of the building can see
+//
+// Yarn and the store each have a richer read of their own, with their own
+// department's actions beside it. These two answer the plainer questions
+// everybody else asks: what is on the shelf, and has anybody bought what my
+// order needs. The same rows, not a second copy.
+
+export type StockLotRow = {
+  stock_item_id: number
+  lot_no: string | null
+  material_id: number
+  material_code: string | null
+  material_name: string | null
+  category: string | null
+  composition: string | null
+  count_or_spec: string | null
+  location: string | null
+  location_type: string | null
+  supplier: string | null
+  po_id: number | null
+  uom: string | null
+  qty_received: number
+  qty_issued: number
+  qty_reserved: number
+  qty_on_hand: number
+  /** What another order has not already claimed. */
+  qty_available: number
+  reorder_level: number | null
+  below_reorder: boolean
+  last_movement_at: string | null
+}
+
+export type SourcingOrderRow = {
+  id: number
+  order_no: string
+  po_id: number
+  po_number: string | null
+  buyer: string | null
+  style_no: string | null
+  /** When the garments have to ship, which makes an arrival late or close. */
+  order_delivery_date: string | null
+  supplier: string | null
+  supplier_country: string | null
+  item_category: string
+  item_name: string | null
+  material: string | null
+  uom: string | null
+  ordered_qty: number
+  received_qty: number
+  pending_qty: number
+  expected_arrival: string | null
+  is_overdue: boolean
+  status: string
+  state: YarnOrderState
+}
+
+// ------------------------------------------------------ the master data
+//
+// The four things everything else points at. A code is unique and cannot be
+// renamed; nothing is deleted, only deactivated, because a buyer with orders and
+// a material with stock are history somebody may need to read.
+
+export type MasterBuyer = {
+  id: number
+  buyer_code: string
+  buyer_name: string
+  country: string | null
+  default_currency: string | null
+  payment_terms: string | null
+  status: string
+  /** What would be orphaned if this were ever deleted. */
+  order_count: number
+  brands: Array<{
+    id: number
+    brand_code: string | null
+    brand_name: string
+    is_active: boolean
+  }>
+}
+
+export type MasterSupplier = {
+  id: number
+  supplier_code: string
+  supplier_name: string
+  supplier_type: "Yarn" | "Accessories" | "Both"
+  country: string | null
+  /** Which decides between a letter of credit and a local transfer. */
+  is_foreign: boolean
+  address: string | null
+  default_currency: string | null
+  lead_time_days: number | null
+  rating: number | null
+  notes: string | null
+  status: string
+  order_count: number
+}
+
+export type MasterStyle = {
+  id: number
+  style_no: string
+  style_name: string
+  buyer_id: number
+  buyer: string | null
+  season: string | null
+  season_id: number | null
+  gauge: string | null
+  gauge_id: number | null
+  quality: string | null
+  description: string | null
+  order_count: number
+}
+
+export type MasterMaterial = {
+  id: number
+  material_code: string
+  material_name: string
+  category: "Yarn" | "Accessory" | "Fabric" | "Packaging"
+  type: string | null
+  type_id: number | null
+  composition: string | null
+  count_or_spec: string | null
+  colour: string | null
+  colour_id: number | null
+  uom: string | null
+  uom_id: number
+  reorder_level: number | null
+  is_active: boolean
+  /** Lots counted in this material's unit. Once there is one, the unit is fixed. */
+  lot_count: number
+}
+
+// --------------------------------------------- what one garment takes
+//
+// Merchandising asks, Design answers, merchandising decides. Revisions are kept
+// rather than overwritten: sourcing buys against these figures, and the sheet
+// that was bought against has to stay readable.
+
+export type DesignRequestStatus = "Draft" | "Submitted" | "Approved" | "Rejected"
+
+export type DesignRequestState =
+  | "With Design"
+  | "Awaiting approval"
+  | "Approved"
+  | "Sent back"
+
+export type DesignConsumptionLine = {
+  id: number
+  material_id: number
+  material: string | null
+  material_code: string | null
+  category: string | null
+  colour: string | null
+  colour_id: number | null
+  size: string | null
+  size_id: number | null
+  uom: string | null
+  uom_id: number
+  consumption_per_unit: number
+  wastage_pct: number
+  /** Generated from the two above. */
+  gross_per_unit: number
+  /** What the whole order comes to — the figure sourcing buys against. */
+  order_total: number
+  remarks: string | null
+}
+
+export type DesignRequest = {
+  id: number
+  po_id: number
+  po_number: string | null
+  buyer: string | null
+  style_no: string | null
+  style_name: string | null
+  order_qty: number
+  delivery_date: string | null
+  revision_no: number
+  is_current: boolean
+  status: DesignRequestStatus
+  state: DesignRequestState
+  requested_by: string | null
+  requested_at: string | null
+  prepared_by: string | null
+  submitted_at: string | null
+  approved_by: string | null
+  approved_at: string | null
+  rejection_reason: string | null
+  remarks: string | null
+  lines: DesignConsumptionLine[]
+  /** Present on the detail read: the revisions that came before. */
+  history?: Array<{
+    id: number
+    revision_no: number
+    status: DesignRequestStatus
+    approved_at: string | null
+    remarks: string | null
+  }>
+}
+
+export type DesignQueueSummary = {
+  with_design: number
+  sent_back: number
+  awaiting_approval: number
+  approved: number
+}
+
+// -------------------------------------- the ledger and the floor hand-overs
+//
+// Every balance in the system is the sum of the ledger's entries, so the ledger
+// is not a report of the stock — it is the stock. There is no write path.
+
+export type ProductionStageRow = {
+  id: number
+  code: string
+  name: string
+  sequence_order: number
+}
+
+export type MovementDirection = "in" | "out" | "held"
+
+export type StockMovementRow = {
+  id: number
+  stock_item_id: number
+  lot_no: string | null
+  material_code: string | null
+  material_name: string | null
+  category: string | null
+  location: string | null
+  movement_type: string
+  /** An adjustment carries its sign in the quantity, so this is read. */
+  direction: MovementDirection
+  quantity: number
+  signed_qty: number
+  po_id: number | null
+  po_number: string | null
+  /** The document that caused it, recorded beside it. */
+  source_table: string | null
+  source_id: number | null
+  reverses_movement_id: number | null
+  moved_by: string | null
+  moved_at: string | null
+  remarks: string | null
+}
+
+export type LotHistory = {
+  stock_item_id: number
+  lot_no: string | null
+  material_code: string | null
+  material_name: string | null
+  location: string | null
+  qty_on_hand: number
+  qty_reserved: number
+  qty_available: number
+  movements: Array<{
+    id: number
+    movement_type: string
+    direction: MovementDirection
+    quantity: number
+    signed_qty: number
+    /** The running total after this entry, oldest first. */
+    balance_after: number
+    po_number: string | null
+    source_table: string | null
+    source_id: number | null
+    reverses_movement_id: number | null
+    moved_by: string | null
+    moved_at: string | null
+    remarks: string | null
+  }>
+}
+
+export type TransferState = "Awaiting count" | "Received" | "Short" | "Disputed"
+
+export type ProductionTransferRow = {
+  id: number
+  transfer_no: string
+  po_id: number
+  po_number: string | null
+  style_no: string | null
+  from_stage: string
+  from_stage_id: number | null
+  to_stage: string | null
+  to_stage_id: number
+  transfer_date: string | null
+  transferred_qty: number
+  /** Null until the receiving floor has counted. */
+  received_qty: number | null
+  /** Generated: a floor cannot declare that nothing is missing. */
+  discrepancy_qty: number
+  status: "Sent" | "Received" | "Disputed"
+  state: TransferState
+  transferred_by: string | null
+  received_by: string | null
+  remarks: string | null
+}
+
+export type TransferSummary = {
+  awaiting_count: number
+  disputed: number
+  qty_in_flight: number
+  qty_disputed: number
+}
+
+// ------------------------------------------------------- the notifications
+//
+// Every alert is written by a database trigger at the moment the thing it
+// reports actually happened, so an alert and the fact behind it cannot
+// disagree. Nothing on the client raises one.
+
+export type NotificationTone = "info" | "success" | "warning" | "danger"
+
+export type AppNotification = {
+  id: number
+  title: string
+  message: string
+  type: NotificationTone
+  category: string | null
+  entity_type: string | null
+  entity_id: number | null
+  /** Where clicking it should go; null where the alert is its own story. */
+  link_url: string | null
+  is_read: boolean
+  read_at: string | null
+  created_at: string | null
+  /** Addressed to a role — somebody else may answer it first. */
+  to_role: boolean
+}
+
+export type NotificationCount = {
+  unread: number
+  /** What is actually wrong, as opposed to what merely happened. */
+  urgent: number
+  by_category: Record<string, number>
+}
+
+export type NotificationRule = {
+  id: number
+  /** The trigger's handle on the rule, and therefore not editable. */
+  event_key: string
+  event_name: string
+  notify_role_id: number | null
+  notify_role: string | null
+  notify_creator: boolean
+  notification_type: NotificationTone
+  threshold_value: number | null
+  is_active: boolean
+  description: string | null
+  company_id: number | null
+}
+
+// ---------------------------------------------- the shape of a buyer's order
+//
+// What a colour x size grid has no room for. None of it replaces the order:
+// po_items still holds the grid, the header still holds the total, and
+// everything here hangs off one or the other.
+
+export type PartyRoleType =
+  | "customer"
+  | "ship_to"
+  | "bill_to"
+  | "vendor"
+  | "factory"
+  | "agent"
+  | "purchaser"
+
+export type PartyRecord = {
+  id: number
+  party_code: string | null
+  party_name: string
+  party_type: string
+  buyer_id: number | null
+  contact_person: string | null
+  phone: string | null
+  email: string | null
+  address: string | null
+  country: string | null
+  country_code: string | null
+}
+
+export type PoExternalReference = {
+  id: number
+  ref_type: string
+  ref_value: string
+  ref_label: string | null
+  /** The number that gets printed. At most one. */
+  is_primary: boolean
+}
+
+export type PoPartyRole = {
+  id: number
+  role_type: PartyRoleType
+  party_id: number
+  party_name: string | null
+  party_code: string | null
+  address: string | null
+  country: string | null
+  contact_person: string | null
+  /** Set only where the role differs from the header's. */
+  po_item_id: number | null
+  distribution_id: number | null
+}
+
+export type PoDistribution = {
+  id: number
+  country_code: string | null
+  country_name: string | null
+  assortment_code: string | null
+  colourway: string | null
+  colour: string | null
+  ship_to: string | null
+  ship_to_party_id: number | null
+  distribution_qty: number
+  port_of_loading: string | null
+  transport_mode: "Sea" | "Air" | "Road" | "Courier" | "Rail" | null
+  cargo_closing_date: string | null
+  cancel_date: string | null
+  delivery_date: string | null
+  remarks: string | null
+}
+
+export type PoPackingRow = {
+  id: number
+  distribution_id: number | null
+  po_item_id: number | null
+  box_no: string | null
+  carton_no: string | null
+  pack_type: "solid" | "assorted" | "prepack" | "bundle" | null
+  colour: string | null
+  size: string | null
+  ean_code: string | null
+  qty_per_box: number
+  box_count: number | null
+  /** Generated from the pieces per box and the number of boxes. */
+  total_qty: number
+  packs_per_bundle: number | null
+  net_weight_kg: number | null
+  gross_weight_kg: number | null
+  carton_dimensions: string | null
+}
+
+export type PoLinePrice = {
+  id: number
+  po_item_id: number
+  price_type: string
+  amount: number
+  currency_code: string
+  is_total: boolean
+}
+
+export type PoLineCode = {
+  id: number
+  po_item_id: number
+  code_type: string
+  code_value: string
+}
+
+export type PoStructure = {
+  po_id: number
+  po_number: string | null
+  references: PoExternalReference[]
+  parties: PoPartyRole[]
+  distributions: PoDistribution[]
+  packing: PoPackingRow[]
+  line_prices: PoLinePrice[]
+  line_codes: PoLineCode[]
+  /**
+   * Where the document disagrees with itself.
+   *
+   * A gap is null where the buyer does not use that part at all — reporting
+   * one would cry wolf on every order in the system.
+   */
+  totals: {
+    ordered_qty: number
+    distributed_qty: number
+    packed_qty: number
+    distribution_gap: number | null
+    packing_gap: number | null
+  }
+}
+
+// --------------------------------------------------------------- the store
+//
+// Accessories and trims. Two figures here are the database's and must never be
+// recomputed in the browser: a requisition line's pending_qty, and an order
+// snapshot's stock_balance.
+
+export type StoreReceiptStatus =
+  | "Received"
+  | "Under Inspection"
+  | "Accepted"
+  | "Partially Accepted"
+  | "Rejected"
+
+export type StoreReceiptLine = {
+  id: number
+  material_id: number
+  material: string | null
+  material_code: string | null
+  uom: string | null
+  received_qty: number
+  accepted_qty: number
+  rejected_qty: number
+  /** What nobody has decided about yet. */
+  undecided_qty: number
+  stock_item_id: number | null
+  remarks: string | null
+}
+
+export type StoreReceipt = {
+  id: number
+  receipt_no: string
+  po_id: number
+  po_number: string | null
+  supplier: string | null
+  challan_no: string | null
+  batch_number: string | null
+  receive_date: string | null
+  location: string | null
+  status: StoreReceiptStatus
+  received_qty: number
+  accepted_qty: number
+  rejected_qty: number
+  created_by: string | null
+  remarks: string | null
+  lines: StoreReceiptLine[]
+}
+
+export type StoreInspectionRow = {
+  id: number
+  receipt_id: number
+  receipt_no: string | null
+  challan_no: string | null
+  po_number: string | null
+  supplier: string | null
+  line_id: number | null
+  material: string | null
+  material_code: string | null
+  uom: string | null
+  received_qty: number
+  /** Each look is its own attempt; the first is what the supplier was told. */
+  attempt_no: number
+  inspection_status: "Pending" | "Received" | "Inspected" | "Approved" | "Partially Approved" | "Rejected"
+  accepted_qty: number
+  rejected_qty: number
+  rejection_reason: string | null
+  inspected_by: string | null
+  inspected_at: string | null
+  remarks: string | null
+}
+
+export type StoreRequisitionLine = {
+  id: number
+  material_id: number
+  material: string | null
+  material_code: string | null
+  uom: string | null
+  requested_qty: number
+  issued_qty: number
+  /** Generated: what the floor is still waiting for. */
+  pending_qty: number
+}
+
+export type StoreRequisitionRow = {
+  id: number
+  requisition_no: string
+  po_id: number
+  po_number: string | null
+  buyer: string | null
+  requesting_stage: "Knitting" | "Linking" | "Finishing" | "Packing"
+  required_by_date: string | null
+  status: "Pending" | "Approved" | "Partially Issued" | "Issued" | "Rejected" | "Cancelled"
+  requested_by: string | null
+  requested_at: string | null
+  approved_at: string | null
+  lines: StoreRequisitionLine[]
+  remarks: string | null
+}
+
+export type StoreIssueRow = {
+  id: number
+  issue_no: string
+  requisition_id: number | null
+  requisition_no: string | null
+  po_id: number
+  po_number: string | null
+  to_stage: string
+  issue_date: string | null
+  issued_by: string | null
+  received_by_name: string | null
+  status: string
+  total_qty: number
+  lines: Array<{
+    id: number
+    stock_item_id: number
+    requisition_line_id: number | null
+    lot_no: string | null
+    material: string | null
+    issued_qty: number
+    movement_id: number | null
+  }>
+  remarks: string | null
+}
+
+export type StoreOrderSnapshot = {
+  po_id: number
+  po_number: string | null
+  buyer: string | null
+  style_no: string | null
+  supplier: string | null
+  eta: string | null
+  delivery_date: string | null
+  inspection_status: string
+  inspection_date: string | null
+  received_qty: number
+  issued_qty: number
+  /** Generated from the two above; nobody types a balance. */
+  stock_balance: number
+  remarks: string | null
+  updated_at: string | null
+}
+
+export type StoreStockRow = {
+  stock_item_id: number
+  lot_no: string | null
+  material_id: number
+  material_code: string | null
+  material_name: string | null
+  category: string | null
+  location_code: string | null
+  location_name: string | null
+  supplier: string | null
+  po_id: number | null
+  uom: string | null
+  qty_received: number
+  qty_issued: number
+  qty_reserved: number
+  qty_on_hand: number
+  qty_available: number
+  reorder_level: number | null
+  below_reorder: boolean
+  last_movement_at: string | null
+}
+
+export type StoreDashboard = {
+  receipts_awaiting_inspection: number
+  lines_awaiting_inspection: number
+  requisitions_pending: number
+  requisitions_part_issued: number
+  requisitions_overdue: number
+  rejected_lines: number
+  stock_lines: number
+  stock_qty: number
+  available_qty: number
+  orders_tracked: number
+}
+
+// ---------------------------------------------------------------- the yarn
+//
+// One chain, read from either end: merchandising asks whether an order's yarn
+// can be covered, and the floor eventually receives it. Two figures in here are
+// generated by the database and must never be recomputed in the browser —
+// a request's shortfall_qty, and an order's pending_qty.
+
+export type YarnRequestStatus =
+  | "Pending"
+  | "Checking"
+  | "Available"
+  | "Not Available"
+  | "Ordered"
+  | "Receiving"
+  | "Fulfilled"
+  | "Cancelled"
+
+export type YarnCheckRequest = {
+  id: number
+  request_no: string | null
+  po_id: number
+  po_number: string | null
+  buyer: string | null
+  material_id: number | null
+  material: string | null
+  yarn_composition: string
+  colour: string | null
+  uom: string | null
+  required_qty: number
+  available_qty: number
+  /** Generated: what actually has to be bought. */
+  shortfall_qty: number
+  required_by_date: string | null
+  status: YarnRequestStatus
+  quotation_count: number | null
+  requested_by: string | null
+  requested_at: string | null
+  checked_by: string | null
+  checked_at: string | null
+  remarks: string | null
+}
+
+export type YarnQuotation = {
+  id: number
+  request_id: number
+  supplier_id: number
+  supplier: string | null
+  item_category: string
+  item_description: string
+  quoted_qty: number
+  unit_price: number
+  currency_code: string
+  quoted_value: number
+  lead_time_days: number | null
+  valid_until: string | null
+  status: "Received" | "Shortlisted" | "Selected" | "Rejected" | "Expired"
+  decided_at: string | null
+  remarks: string | null
+}
+
+export type YarnCheckRequestDetail = YarnCheckRequest & {
+  quotations: YarnQuotation[]
+  supplier_orders: Array<{
+    id: number
+    order_no: string
+    status: string
+    ordered_qty: number
+    received_qty: number
+  }>
+}
+
+export type YarnOrderState =
+  | "Draft"
+  | "Ordered"
+  | "In Transit"
+  | "Part Received"
+  | "Received"
+  | "Overdue"
+  | "Cancelled"
+
+export type YarnSupplierOrder = {
+  id: number
+  order_no: string
+  po_id: number
+  po_number: string | null
+  supplier_id: number
+  supplier: string | null
+  item_category: string
+  item_name: string | null
+  yarn_type: string
+  material: string | null
+  colour: string | null
+  uom: string | null
+  ordered_qty: number
+  /** A running total the batch trigger keeps. */
+  received_qty: number
+  pending_qty: number
+  unit_price: number | null
+  currency_code: string
+  order_value: number | null
+  ordered_at: string | null
+  expected_arrival: string | null
+  delivery_date: string | null
+  is_overdue: boolean
+  status: string
+  state: YarnOrderState
+  batch_count: number | null
+  remarks: string | null
+}
+
+export type YarnBatchInspection = {
+  id: number
+  attempt_no: number
+  verdict: "Accepted" | "Partially Accepted" | "Rejected" | "Hold"
+  accepted_qty: number
+  rejected_qty: number
+  rejection_reason: string | null
+  inspected_by: string | null
+  inspected_at: string | null
+}
+
+export type YarnDeliveryBatch = {
+  id: number
+  supplier_order_id: number
+  order_no: string | null
+  supplier: string | null
+  item_name: string | null
+  po_id: number
+  po_number: string | null
+  batch_number: string
+  challan_no: string | null
+  quantity: number
+  accepted_qty: number
+  rejected_qty: number
+  undecided_qty: number
+  uom: string | null
+  delivery_date: string | null
+  inspection_status:
+    | "Pending"
+    | "Received"
+    | "Inspected"
+    | "Accepted"
+    | "Partially Accepted"
+    | "Rejected"
+  stock_item_id: number | null
+  remarks: string | null
+  inspections: YarnBatchInspection[] | null
+}
+
+export type YarnSupplierOrderDetail = YarnSupplierOrder & {
+  request_no: string | null
+  batches: YarnDeliveryBatch[]
+}
+
+export type SwatchCard = {
+  id: number
+  swatch_no: string
+  po_id: number
+  po_number: string | null
+  buyer: string | null
+  supplier_order_id: number | null
+  order_no: string | null
+  batch_id: number | null
+  batch_number: string | null
+  colour: string | null
+  submitted_at: string | null
+  approval_status: "Pending" | "Approved" | "Rejected" | "Resubmit"
+  approved_by: string | null
+  approved_at: string | null
+  rejection_reason: string | null
+  test_report_count: number | null
+  remarks: string | null
+}
+
+export type YarnTestParameter = {
+  id: number
+  parameter_name: string
+  /** A string: the lab reports "2/28" as readily as "18.4". */
+  measured_value: string
+  tolerance_min: number | null
+  tolerance_max: number | null
+  result: "Pass" | "Fail"
+}
+
+export type YarnTestReport = {
+  id: number
+  report_no: string | null
+  batch_id: number | null
+  batch_number: string | null
+  order_no: string | null
+  swatch_id: number | null
+  swatch_no: string | null
+  test_category: string
+  overall_result: "Pass" | "Fail" | "Conditional Pass"
+  tested_by: string | null
+  tested_at: string | null
+  remarks: string | null
+  parameters: YarnTestParameter[] | null
+}
+
+export type YarnInventoryRow = Record<string, string | number | null>
+export type SupplierPerformanceRow = Record<string, string | number | null>
+
+export type IssuableLot = {
+  stock_item_id: number
+  lot_no: string | null
+  material_code: string | null
+  material_name: string | null
+  location_code: string | null
+  qty_available: number
+  /** "No Card" is not the same answer as a card that says no. */
+  shade: "No Card" | "Approved" | "Pending" | "Rejected" | "Resubmit"
+  issuable: boolean
+}
+
+export type YarnIssue = {
+  id: number
+  issue_no: string
+  po_id: number
+  po_number: string | null
+  to_location: string | null
+  issue_date: string | null
+  issued_by: string | null
+  received_by_name: string | null
+  status: string
+  total_qty: number
+  lines: Array<{
+    id: number
+    stock_item_id: number
+    lot_no: string | null
+    material: string | null
+    issued_qty: number
+    movement_id: number | null
+  }>
+  remarks: string | null
+}
+
+export type YarnDashboard = {
+  open_requests: number
+  requests_short: number
+  live_orders: number
+  overdue_orders: number
+  ordered_qty: number
+  pending_qty: number
+  batches_awaiting_inspection: number
+  swatches_with_buyer: number
+  swatches_rejected: number
+  failed_tests: number
+  stock_lines: number
+  low_stock_lines: number
+}
+
+// ------------------------------------------------------------ the capacity
+//
+// A machine serves one gauge and cannot be re-pointed, so capacity is a pool
+// per unit, gauge and month rather than one heap of minutes. available, free
+// and utilisation are generated by the database; free may be negative, which is
+// the honest answer for a month promised time it does not have.
+
+export type CapacityLoad = "Empty" | "Open" | "Tight" | "Full" | "Overbooked"
+
+export type CapacityPoolRow = {
+  id: number
+  month: string | null
+  unit: string | null
+  unit_id: number
+  gauge: string | null
+  gauge_id: number
+  stage: string | null
+  machine_count: number
+  working_days: number
+  shifts_per_day: number
+  minutes_per_shift: number
+  efficiency_pct: number
+  total_minutes: number
+  /** After efficiency: what can honestly be promised. */
+  available_minutes: number
+  booked_minutes: number
+  /** Negative where the month is overbooked. */
+  free_minutes: number
+  utilisation_pct: number
+  load: CapacityLoad
+  holding_count: number | null
+  remarks: string | null
+}
+
+export type CapacityAllocationRow = {
+  id: number
+  po_id: number | null
+  po_number: string | null
+  booking_id: number | null
+  style_no: string | null
+  allocated_qty: number
+  /** The figure the booking was worked out with, kept on the row. */
+  sam_minutes: number
+  allocated_minutes: number
+  consumed_minutes: number
+  planned_start_date: string | null
+  planned_end_date: string | null
+  status: string
+  holding: boolean
+  booked_by: string | null
+  remarks: string | null
+}
+
+export type CapacityPoolDetail = CapacityPoolRow & {
+  allocations: CapacityAllocationRow[]
+}
+
+export type CapacityTotals = {
+  months_planned: number
+  available_minutes: number
+  booked_minutes: number
+  free_minutes: number
+  load: Record<CapacityLoad, number>
+  overbooked_months: number
+  machines: number
+}
+
+export type MachineRow = {
+  id: number
+  code: string
+  name: string | null
+  gauge: string | null
+  gauge_id: number
+  unit: string | null
+  unit_id: number
+  brand: string | null
+  status: string
+  daily_minutes: number
+  efficiency_pct: number
+}
+
+export type StandardMinutesRow = {
+  id: number
+  style_id: number
+  style_no: string | null
+  stage: string | null
+  sam_minutes: number
+  version_no: number
+  measured_at: string | null
+}
+
+// ------------------------------------------------------------- the quality
+//
+// One register across incoming material, the floors and pre-shipment. The
+// verdict is never sent: an inspector records counts and findings, and the
+// database decides what they mean against the checkpoint's limits. The three
+// severity counts and the defect rate are the same — kept by a trigger and a
+// generated column, read here and never written.
+
+export type InspectionStage =
+  | "Yarn Receipt"
+  | "Accessory Receipt"
+  | "In-Line"
+  | "End-Line"
+  | "Final"
+  | "Pre-Shipment"
+
+export type InspectionSubject =
+  | "yarn_batch"
+  | "accessory_receipt"
+  | "production_output"
+  | "shipment"
+
+export type Verdict = "Pending" | "Passed" | "Passed With Rework" | "Failed" | "On Hold"
+
+export type InspectionRow = {
+  id: number
+  inspection_no: string
+  stage: InspectionStage
+  subject_type: InspectionSubject
+  po_id: number | null
+  po_number: string | null
+  floor: string | null
+  checkpoint: string | null
+  lot_qty: number
+  inspected_qty: number
+  passed_qty: number
+  rejected_qty: number
+  rework_qty: number
+  critical_count: number
+  major_count: number
+  minor_count: number
+  defect_rate_pct: number
+  verdict: Verdict
+  aql_result: "Within AQL" | "Exceeds AQL" | "Not Applicable"
+  attempt_no: number
+  defect_count: number | null
+  inspected_by: string | null
+  inspected_at: string | null
+  /** Set only where a failed lot was released anyway, and by whom. */
+  conceded_by: string | null
+  conceded_at: string | null
+}
+
+export type InspectionDefectRow = {
+  id: number
+  defect_type_id: number
+  code: string | null
+  name: string | null
+  category: string | null
+  severity: "Critical" | "Major" | "Minor"
+  quantity: number
+  location: string | null
+  colour: string | null
+  /** The floor the fault is attributed to, not the one that found it. */
+  responsible_stage: string | null
+  action_taken: string | null
+  remarks: string | null
+}
+
+export type InspectionDetail = InspectionRow & {
+  remarks: string | null
+  rejection_reason: string | null
+  aql_major_pct: number | null
+  aql_minor_pct: number | null
+  supersedes: { id: number; inspection_no: string; verdict: Verdict } | null
+  defects: InspectionDefectRow[]
+}
+
+export type QualityTotals = {
+  inspections: number
+  pending: number
+  passed: number
+  passed_with_rework: number
+  failed: number
+  defect_rate_pct: number
+  critical_defects: number
+  /** Failures nobody has cleared — each one blocks a shipment. */
+  standing_failures: number
+}
+
+export type DefectAnalysisRow = {
+  code: string | null
+  name: string | null
+  category: string | null
+  severity: "Critical" | "Major" | "Minor"
+  responsible_stage: string | null
+  quantity: number
+  occurrences: number
+}
+
+export type QualityReference = {
+  defect_types: Array<{
+    id: number
+    code: string
+    name: string
+    category: string
+    severity: "Critical" | "Major" | "Minor"
+  }>
+  checkpoints: Array<{
+    id: number
+    code: string
+    name: string
+    stage: InspectionStage
+    aql_major_pct: string | number | null
+    aql_minor_pct: string | number | null
+    is_mandatory: boolean | number
+  }>
+}
+
+export type InspectionDefectPayload = {
+  defect_type_id: number
+  defect_qty: number
+  location?: string | null
+  colour_id?: number | null
+  size_id?: number | null
+  responsible_stage_id?: number | null
+  action_taken?: string | null
+  remarks?: string | null
+}
+
+// ------------------------------------------------------------- the floors
+//
+// Knitting, linking and finishing keep the same four records — the plan, the
+// day's work, what was asked of the store and what the store gave — and differ
+// only by the stage they are filtered on. So these are one set of types and one
+// set of hooks, taking the stage as an argument, exactly as the API does.
+
+export type ProductionStage = "Knitting" | "Linking" | "Finishing" | "Packing"
+
+export type ProductionPlanRow = {
+  plan_id: number
+  po_id: number
+  po_number: string | null
+  stage: ProductionStage | null
+  unit_id: number | null
+  planned_qty: number
+  /** Both kept by the database from the progress recorded against the plan. */
+  produced_qty: number
+  completion_pct: number
+  planned_start_date: string | null
+  planned_end_date: string | null
+  actual_start_date: string | null
+  actual_end_date: string | null
+  machine_allocation: string | null
+  status: string
+  remarks: string | null
+}
+
+export type ProductionProgressRow = {
+  progress_id: number
+  po_id: number
+  plan_id: number | null
+  stage: ProductionStage | null
+  production_date: string | null
+  shift: string
+  produced_qty: number
+  rejected_qty: number
+  rework_qty: number
+  /** Produced less rejected. Generated by the database, never sent. */
+  good_qty: number
+  manpower_count: number | null
+  machine_hours: number | null
+  remarks: string | null
+}
+
+export type FloorRequisitionRow = {
+  requisition_id: number
+  requisition_no: string
+  po_id: number | null
+  po_number: string | null
+  requested_by: string | null
+  line_count: number | null
+  stage: ProductionStage
+  required_by_date: string | null
+  status: string
+  requested_at: string | null
+  remarks: string | null
+}
+
+export type FloorIssueRow = {
+  issue_id: number
+  issue_no: string
+  requisition_id: number | null
+  requisition_no: string | null
+  po_id: number | null
+  po_number: string | null
+  line_count: number | null
+  stage: ProductionStage
+  issue_date: string | null
+  received_by_name: string | null
+  status: string
+  remarks: string | null
+}
+
+// ----------------------------------------------------------- the commercial
+//
+// What happens after the price is approved: money out under a letter of credit
+// or by transfer, and goods in against the invoice. Two figures here are never
+// sent back to the server — a credit's utilised amount follows its payments,
+// and a budget's spend follows the release of one.
+
+export type LcStatus =
+  | "Applied"
+  | "Issued"
+  | "Amended"
+  | "Partially Utilised"
+  | "Fully Utilised"
+  | "Expired"
+  | "Closed"
+  | "Cancelled"
+
+export type LcExpiryFlag = "Open" | "Expiring Soon" | "Expired" | "Closed" | "No Date"
+
+export type LetterOfCreditRow = {
+  id: number
+  lc_number: string
+  supplier: string | null
+  supplier_id: number
+  issuing_bank: string | null
+  lc_type: "Sight" | "Usance" | "Deferred" | "Revolving"
+  currency: string
+  lc_amount: number
+  /** What the bank first issued. Never moves; amendments move lc_amount. */
+  original_amount: number
+  utilised: number
+  available: number
+  issue_date: string | null
+  expiry_date: string | null
+  latest_shipment_date: string | null
+  status: LcStatus
+  expiry_flag: LcExpiryFlag
+  amendment_count: number
+  payment_count: number | null
+}
+
+export type LcAmendmentRow = {
+  id: number
+  amendment_no: number
+  type: string
+  date: string | null
+  previous_amount: number | null
+  new_amount: number | null
+  previous_expiry: string | null
+  new_expiry: string | null
+  previous_shipment_date: string | null
+  new_shipment_date: string | null
+  reason: string
+  bank_charge: number | null
+  status: "Applied" | "Accepted" | "Rejected"
+  requested_by: string | null
+}
+
+export type LetterOfCreditDetail = LetterOfCreditRow & {
+  advising_bank: string | null
+  account: string | null
+  tolerance_pct: number
+  tenor_days: number | null
+  incoterm: string | null
+  port_of_loading: string | null
+  port_of_discharge: string | null
+  application_date: string | null
+  remarks: string | null
+  created_by: string | null
+  invoices: Array<{
+    pi_id: number
+    pi_no: string
+    amount: number
+    currency: string
+    status: string
+    covered_amount: number
+  }>
+  amendments: LcAmendmentRow[]
+  payments: Array<{
+    id: number
+    payment_no: string
+    instalment_no: number
+    amount: number
+    currency: string
+    status: string
+    payment_date: string | null
+    paid_by: string | null
+  }>
+}
+
+export type PaymentStatus = "Planned" | "Initiated" | "Paid" | "Failed" | "Cancelled"
+
+export type SupplierPaymentRow = {
+  id: number
+  payment_no: string
+  pi_id: number
+  pi_no: string | null
+  supplier: string | null
+  method: "LC" | "RTGS" | "TT" | "Cash"
+  type: "Advance" | "Partial" | "Balance" | "Full"
+  instalment_no: number
+  lc_id: number | null
+  lc_number: string | null
+  bank: string | null
+  bank_ref_no: string | null
+  currency: string
+  amount: number
+  fx_rate_used: number | null
+  /** What the budget is charged. Null means no rate was on file. */
+  amount_usd: number | null
+  bank_charge: number | null
+  payment_date: string | null
+  value_date: string | null
+  status: PaymentStatus
+  paid_by: string | null
+  remarks: string | null
+}
+
+/** One invoice's money position: what is owed, planned and paid. */
+export type PaymentPipelineRow = {
+  pi_id: number
+  pi_no: string
+  supplier: string | null
+  method: "LC" | "RTGS"
+  style_no: string | null
+  currency: string
+  invoice_amount: number
+  paid: number
+  planned: number
+  outstanding: number
+  status: string
+  expected_delivery: string | null
+}
+
+export type GoodsReceiptRow = {
+  id: number
+  receipt_no: string
+  pi_id: number
+  pi_no: string | null
+  supplier: string | null
+  delivery_no: number
+  challan_no: string | null
+  bl_awb_no: string | null
+  receive_date: string | null
+  location: string | null
+  status: string
+  is_final_delivery: boolean
+  line_count: number | null
+  received_by: string | null
+}
+
+export type GoodsReceiptDetail = GoodsReceiptRow & {
+  invoice_no: string | null
+  remarks: string | null
+  lines: Array<{
+    id: number
+    pi_line_id: number | null
+    requirement_id: number | null
+    material: string | null
+    material_code: string | null
+    uom: string | null
+    lot_no: string | null
+    received_qty: number
+    accepted_qty: number
+    rejected_qty: number
+    stock_item_id: number | null
+    movement_id: number | null
+    remarks: string | null
+  }>
+}
+
+/**
+ * The export file for one shipment.
+ *
+ * The selling half: documents out, proceeds back. days_awaiting_proceeds is the
+ * clock a commercial user watches — it starts when the documents reach the bank
+ * and stops the day the money lands, which is why it goes null on realisation
+ * rather than to zero.
+ */
+export type ExportStatus =
+  | "Draft"
+  | "Documents Prepared"
+  | "Submitted To Bank"
+  | "Negotiated"
+  | "Realised"
+  | "Discrepant"
+  | "Cancelled"
+
+export type ExportRow = {
+  id: number
+  shipment_id: number
+  shipment_no: string | null
+  buyer: string | null
+  mode: string | null
+  shipped_on: string | null
+  invoice_value: number | null
+  export_invoice_no: string | null
+  export_lc_no: string | null
+  bl_awb_no: string | null
+  bank: string | null
+  currency: string | null
+  doc_submission_date: string | null
+  negotiation_date: string | null
+  realisation_date: string | null
+  realised_amount: number | null
+  status: ExportStatus
+  days_awaiting_proceeds: number | null
+  handled_by: string | null
+}
+
+export type ExportDetail = ExportRow & {
+  packing_list_no: string | null
+  coo_no: string | null
+  gsp_no: string | null
+  exp_form_no: string | null
+  customs_ref: string | null
+  bank_id: number | null
+  remarks: string | null
+  /** Invoiced less realised: what the bank kept, or what went missing. */
+  shortfall: number | null
+}
+
+/** A shipment that has gone out with no export file opened for it. */
+export type UndocumentedShipment = {
+  shipment_id: number
+  shipment_no: string
+  buyer: string | null
+  mode: string | null
+  shipped_on: string | null
+  invoice_no: string | null
+  invoice_value: number | null
+  currency: string | null
+  days_since_shipment: number | null
+}
+
+// ------------------------------------------------------------- the sourcing
+//
+// What an order needs, what stock covers, and what is left to buy. The four
+// figures are the server's: required comes from the consumption sheet, covered
+// from the stock allocations, ordered from the approved invoice lines, and
+// shortfall and uncovered are generated from those. None is added up here.
+
+export type SourcingFlag = "Covered" | "On Track" | "Due Soon" | "Overdue" | "No Date"
+
+export type RequirementStatus =
+  | "Draft"
+  | "Stock Checked"
+  | "Covered By Stock"
+  | "Sourcing"
+  | "Partially Ordered"
+  | "Fully Ordered"
+  | "Received"
+  | "Cancelled"
+
+export type RequirementRow = {
+  id: number
+  requirement_no: string | null
+  stage: BudgetStage
+  po_id: number | null
+  po_number: string | null
+  sample_round_id: number | null
+  sample_round: number | null
+  style_id: number
+  style_no: string | null
+  buyer: string | null
+  material_id: number
+  material: string | null
+  material_code: string | null
+  colour: string | null
+  uom: string | null
+  order_qty: number
+  gross_per_unit: number
+  required_qty: number
+  stock_covered_qty: number
+  shortfall_qty: number
+  ordered_qty: number
+  received_qty: number
+  uncovered_qty: number
+  required_by_date: string | null
+  stock_checked_at: string | null
+  status: RequirementStatus
+  sourcing_flag: SourcingFlag
+  remarks: string | null
+}
+
+export type RequirementDetail = RequirementRow & {
+  consumption_version: number | null
+  allocations: Array<{
+    id: number
+    lot_no: string | null
+    location: string | null
+    quantity: number
+    reservation_id: number | null
+    allocated_by: string | null
+    allocated_at: string | null
+  }>
+  invoice_lines: Array<{
+    pi_id: number
+    pi_no: string | null
+    supplier: string | null
+    status: string | null
+    currency: string | null
+    quantity: number
+    unit_price: number
+    line_amount: number
+    received_qty: number
+  }>
+}
+
+export type RequirementTotals = {
+  requirement_count: number
+  awaiting_stock_check: number
+  to_be_sourced: number
+  covered_by_stock: number
+  flags: Record<SourcingFlag, number>
+}
+
+/** A lot a requirement could be covered from, and what is left of it. */
+export type StockLot = {
+  stock_item_id: number
+  lot_no: string
+  location: string | null
+  location_code: string | null
+  supplier: string | null
+  uom: string | null
+  qty_on_hand: number
+  qty_reserved: number
+  qty_available: number
+  first_received_at: string | null
+}
+
+export type RequirementStock = {
+  required_qty: number
+  stock_covered_qty: number
+  outstanding_qty: number
+  uom: string | null
+  lots: StockLot[]
+}
+
+export type SupplierPiPayload = {
+  supplier_id: number
+  currency_code: string
+  total_amount: number
+  supplier_pi_ref?: string | null
+  buyer_id?: number | null
+  style_id?: number | null
+  po_id?: number | null
+  sourcing_stage?: BudgetStage
+  pi_date?: string | null
+  valid_until?: string | null
+  expected_delivery?: string | null
+  payment_terms?: string | null
+  delivery_terms?: string | null
+  remarks?: string | null
+  lines?: SupplierPiLinePayload[]
+}
 
 type AllowedTransition = {
   status_code: string
@@ -631,13 +2647,19 @@ function toSessionUser(user: ApiSessionUser): User {
     role: user.role.code,
     department: user.department ?? "",
     avatar: user.avatar_url ?? "",
-    // The API returns {module: {read, write}}. This interface asks only which
-    // modules to show, so the keys are what it needs. Filtered rather than
-    // cast: a module the server knows about and this build does not should be
-    // ignored, not smuggled through.
+    // The API returns {module: {read, write}}, and both halves matter: which
+    // modules to show, and which of those offer a button that will not be
+    // refused. Filtered rather than cast — a module the server knows about and
+    // this build does not should be ignored, not smuggled through.
     permissions: Object.keys(user.permissions ?? {}).filter(
       (key): key is AppModuleKey => (appModuleKeys as readonly string[]).includes(key)
     ),
+    writable: Object.entries(user.permissions ?? {})
+      .filter(([, grant]) => grant.write)
+      .map(([key]) => key)
+      .filter((key): key is AppModuleKey =>
+        (appModuleKeys as readonly string[]).includes(key)
+      ),
     companies: (user.companies ?? []).map((company: ApiCompany) => ({
       id: company.company_id,
       code: company.code,
@@ -797,25 +2819,32 @@ export const linkinApi = baseApi.injectEndpoints({
       },
       invalidatesTags: ["Auth"],
     }),
+    /**
+     * The front page.
+     *
+     * No module is required to read it: a dashboard everybody has is the point
+     * of having one, and each figure is a count rather than a record.
+     */
     getExecutiveDashboard: builder.query({
       queryFn: async () => {
-        await wait()
-        return {
-          data: {
-            metrics: dashboardMetrics,
-            activities: recentActivities,
-            inventory: inventoryAlerts,
-            orders: getPurchaseOrders(),
-          },
-        }
+        return request(async () => {
+          const response = await api.get("/dashboard")
+          return { data: response.data.data as DashboardPayload }
+        })
       },
       providesTags: ["Dashboard"],
     }),
     getMerchandiseOrders: builder.query({
-      queryFn: async (search?: string) => {
+      queryFn: async (options?: { search?: string; withMaterials?: boolean }) => {
         return request(async () => {
           const response = await api.get("/orders", {
-            params: { per_page: 200, ...(search ? { search } : {}) },
+            params: {
+              per_page: 200,
+              ...(options?.search ? { search: options.search } : {}),
+              // The yarn and accessories columns. Asked for, because they cost
+              // the server five extra queries and most callers do not draw them.
+              ...(options?.withMaterials ? { with_materials: 1 } : {}),
+            },
           })
           return {
             data: (response.data.data as ApiPurchaseOrder[]).map(toPurchaseOrder),
@@ -1186,46 +3215,11 @@ export const linkinApi = baseApi.injectEndpoints({
         })
       },
     }),
-    getYarnModule: builder.query({
-      queryFn: async () => {
-        await wait()
-        return {
-          data: {
-            ...moduleSummaries.yarn,
-            inspections: yarnInspectionRecords,
-          },
-        }
-      },
-      providesTags: ["Yarn"],
-    }),
-    getStoreModule: builder.query({
-      queryFn: async () => {
-        await wait()
-        return { data: moduleSummaries.store }
-      },
-      providesTags: ["Store"],
-    }),
-    getKnittingModule: builder.query({
-      queryFn: async () => {
-        await wait()
-        return { data: moduleSummaries.knitting }
-      },
-      providesTags: ["Knitting"],
-    }),
-    getLinkingModule: builder.query({
-      queryFn: async () => {
-        await wait()
-        return { data: moduleSummaries.linking }
-      },
-      providesTags: ["Linking"],
-    }),
-    getFinishingModule: builder.query({
-      queryFn: async () => {
-        await wait()
-        return { data: moduleSummaries.finishing }
-      },
-      providesTags: ["Finishing"],
-    }),
+    // The three floors had a mock summary each until they were given the
+    // production endpoints above. Nothing reads them now: a floor's figures
+    // come from its plans and its shift sheets, which are the same records the
+    // database keeps the completion percentage from.
+
     // ------------------------------------------------- administration
 
     getUsers: builder.query({
@@ -1407,14 +3401,6 @@ export const linkinApi = baseApi.injectEndpoints({
         })
       },
       invalidatesTags: ["Admin"],
-    }),
-
-    getReportsModule: builder.query({
-      queryFn: async () => {
-        await wait()
-        return { data: moduleSummaries.reports }
-      },
-      providesTags: ["Reports"],
     }),
 
     // ------------------------------------------ reading buyer documents
@@ -1676,6 +3662,3230 @@ export const linkinApi = baseApi.injectEndpoints({
       },
       invalidatesTags: ["PoDocument"],
     }),
+
+    // ------------------------------------------------------------ the budget
+    //
+    // The ceiling, and the decisions taken against it. Every mutation here
+    // invalidates Budget rather than a narrower tag: approving one invoice
+    // moves the committed figure, the remaining figure, the utilisation band
+    // and the queue count all at once, and a screen showing three of the four
+    // updated is worse than one that refetches.
+
+    getBudgets: builder.query({
+      queryFn: async (filters?: {
+        buyerId?: number
+        styleId?: number
+        budgetType?: BudgetStage
+        status?: string
+        health?: BudgetHealth
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/budgets", {
+            params: {
+              per_page: 200,
+              ...(filters?.buyerId ? { buyer_id: filters.buyerId } : {}),
+              ...(filters?.styleId ? { style_id: filters.styleId } : {}),
+              ...(filters?.budgetType ? { budget_type: filters.budgetType } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.health ? { health: filters.health } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as BudgetRow[] }
+        })
+      },
+      providesTags: ["Budget"],
+    }),
+    getBudgetTotals: builder.query({
+      queryFn: async (filters?: { budgetType?: BudgetStage }) => {
+        return request(async () => {
+          const response = await api.get("/budgets/summary", {
+            params: filters?.budgetType ? { budget_type: filters.budgetType } : {},
+          })
+
+          return { data: response.data.data as BudgetTotals }
+        })
+      },
+      providesTags: ["Budget"],
+    }),
+    getBudget: builder.query({
+      queryFn: async (budgetId: number) => {
+        return request(async () => {
+          const response = await api.get("/budgets/" + budgetId)
+          return { data: response.data.data as BudgetDetail }
+        })
+      },
+      providesTags: ["Budget"],
+    }),
+    createBudget: builder.mutation({
+      async queryFn(payload: {
+        buyer_id: number
+        style_id: number
+        budget_type?: BudgetStage
+        allocated_amount: number
+        season_id?: number
+        valid_from?: string
+        valid_to?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/budgets", pruneEmpty(payload))
+          return { data: response.data.data as BudgetDetail }
+        })
+      },
+      invalidatesTags: ["Budget"],
+    }),
+    /**
+     * Move a ceiling. The reason is not optional anywhere in the stack — not
+     * here, not in the procedure, not in the trigger behind it — because the
+     * revision history is the whole answer to "why is this budget 60,000?".
+     */
+    reviseBudget: builder.mutation({
+      async queryFn(input: { id: number; allocated_amount: number; reason: string }) {
+        return request(async () => {
+          const response = await api.post("/budgets/" + input.id + "/revise", {
+            allocated_amount: input.allocated_amount,
+            reason: input.reason,
+          })
+
+          return { data: response.data.data as BudgetDetail }
+        })
+      },
+      invalidatesTags: ["Budget"],
+    }),
+    setBudgetStatus: builder.mutation({
+      async queryFn(input: { id: number; status: string }) {
+        return request(async () => {
+          const response = await api.patch("/budgets/" + input.id + "/status", {
+            status: input.status,
+          })
+
+          return { data: response.data.data as BudgetDetail }
+        })
+      },
+      invalidatesTags: ["Budget"],
+    }),
+    getFxRates: builder.query({
+      queryFn: async (filters?: { currencyCode?: string; currentOnly?: boolean }) => {
+        return request(async () => {
+          const response = await api.get("/fx-rates", {
+            params: {
+              ...(filters?.currencyCode ? { currency_code: filters.currencyCode } : {}),
+              ...(filters?.currentOnly ? { current_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as FxRateRow[] }
+        })
+      },
+      providesTags: ["Budget"],
+    }),
+    createFxRate: builder.mutation({
+      async queryFn(payload: {
+        currency_code: string
+        rate_to_usd: number
+        effective_from: string
+        rate_source?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/fx-rates", pruneEmpty(payload))
+          return { data: response.data.data as FxRateRow }
+        })
+      },
+      // A new rate changes what every waiting invoice converts to, so the
+      // queue is stale the moment one is entered.
+      invalidatesTags: ["Budget"],
+    }),
+
+    // -------------------------------------------------------------- the gate
+
+    getPiApprovalQueue: builder.query({
+      queryFn: async (filters?: {
+        supplierId?: number
+        buyerId?: number
+        sourcingStage?: BudgetStage
+        budgetCheck?: string
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/pi-approvals", {
+            params: {
+              per_page: 200,
+              ...(filters?.supplierId ? { supplier_id: filters.supplierId } : {}),
+              ...(filters?.buyerId ? { buyer_id: filters.buyerId } : {}),
+              ...(filters?.sourcingStage ? { sourcing_stage: filters.sourcingStage } : {}),
+              ...(filters?.budgetCheck ? { budget_check: filters.budgetCheck } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as PiQueueRow[] }
+        })
+      },
+      providesTags: ["Budget"],
+    }),
+    getPiApproval: builder.query({
+      queryFn: async (piId: number) => {
+        return request(async () => {
+          const response = await api.get("/pi-approvals/" + piId)
+          return { data: response.data.data as PiApprovalView }
+        })
+      },
+      providesTags: ["Budget"],
+    }),
+    /**
+     * Approve or refuse.
+     *
+     * A refusal carries its reason as far as the database, which will not write
+     * the decision without one. Both tags go: the invoice has changed for the
+     * merchandiser watching it, and the ceiling has changed for everybody else.
+     */
+    decidePi: builder.mutation({
+      async queryFn(input: { id: number; decision: "Approved" | "Rejected"; reason?: string }) {
+        return request(async () => {
+          const response = await api.post("/pi-approvals/" + input.id + "/decide", {
+            decision: input.decision,
+            ...(input.reason ? { reason: input.reason } : {}),
+          })
+
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      invalidatesTags: ["Budget", "SupplierPi"],
+    }),
+    getPiDecisions: builder.query({
+      queryFn: async (filters?: {
+        decision?: "Approved" | "Rejected"
+        budgetId?: number
+        from?: string
+        to?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/pi-approvals/decisions", {
+            params: {
+              per_page: 200,
+              ...(filters?.decision ? { decision: filters.decision } : {}),
+              ...(filters?.budgetId ? { budget_id: filters.budgetId } : {}),
+              ...(filters?.from ? { from: filters.from } : {}),
+              ...(filters?.to ? { to: filters.to } : {}),
+            },
+          })
+
+          return {
+            data: response.data.data as Array<
+              PiDecisionRow & {
+                pi_id: number
+                pi_no: string | null
+                supplier: string | null
+                budget_no: string | null
+              }
+            >,
+          }
+        })
+      },
+      providesTags: ["Budget"],
+    }),
+
+    // ----------------------------------------------------- money and goods
+
+    getLettersOfCredit: builder.query({
+      queryFn: async (filters?: { supplierId?: number; status?: string; openOnly?: boolean; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/letters-of-credit", {
+            params: {
+              per_page: 200,
+              ...(filters?.supplierId ? { supplier_id: filters.supplierId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.openOnly ? { open_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as LetterOfCreditRow[] }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    getLetterOfCredit: builder.query({
+      queryFn: async (lcId: number) => {
+        return request(async () => {
+          const response = await api.get("/letters-of-credit/" + lcId)
+          return { data: response.data.data as LetterOfCreditDetail }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    openLetterOfCredit: builder.mutation({
+      async queryFn(payload: {
+        supplier_id: number
+        currency_code: string
+        lc_amount: number
+        lc_number?: string
+        lc_type?: string
+        issuing_bank_id?: number
+        advising_bank_id?: number
+        account_id?: number
+        tolerance_pct?: number
+        issue_date?: string
+        expiry_date?: string
+        latest_shipment_date?: string
+        incoterm?: string
+        remarks?: string
+        invoices?: Array<{ pi_id: number; covered_amount: number }>
+      }) {
+        return request(async () => {
+          const response = await api.post("/letters-of-credit", pruneEmpty(payload))
+          return { data: response.data.data as LetterOfCreditDetail }
+        })
+      },
+      invalidatesTags: ["Commercial"],
+    }),
+    linkInvoiceToCredit: builder.mutation({
+      async queryFn(input: { id: number; pi_id: number; covered_amount: number }) {
+        return request(async () => {
+          const response = await api.post("/letters-of-credit/" + input.id + "/invoices", {
+            pi_id: input.pi_id,
+            covered_amount: input.covered_amount,
+          })
+
+          return { data: response.data.data as LetterOfCreditDetail }
+        })
+      },
+      invalidatesTags: ["Commercial", "SupplierPi"],
+    }),
+    /**
+     * Amend a credit.
+     *
+     * The amendment is the record and the credit follows it, so the reason is
+     * not optional — a credit whose value moved for no stated reason is a
+     * credit nobody can reconcile against the bank's own file.
+     */
+    amendLetterOfCredit: builder.mutation({
+      async queryFn(input: {
+        id: number
+        amendment_type: string
+        reason: string
+        new_amount?: number
+        new_expiry?: string
+        new_shipment_date?: string
+        bank_charge?: number
+        status?: "Applied" | "Accepted" | "Rejected"
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post(
+            "/letters-of-credit/" + id + "/amendments",
+            pruneEmpty(payload)
+          )
+
+          return { data: response.data.data as LetterOfCreditDetail }
+        })
+      },
+      invalidatesTags: ["Commercial"],
+    }),
+    setLetterOfCreditStatus: builder.mutation({
+      async queryFn(input: { id: number; status: string }) {
+        return request(async () => {
+          const response = await api.patch("/letters-of-credit/" + input.id + "/status", {
+            status: input.status,
+          })
+
+          return { data: response.data.data as LetterOfCreditDetail }
+        })
+      },
+      invalidatesTags: ["Commercial"],
+    }),
+
+    getPayments: builder.query({
+      queryFn: async (filters?: {
+        piId?: number
+        lcId?: number
+        status?: string
+        paymentMethod?: string
+        outstandingOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/payments", {
+            params: {
+              per_page: 200,
+              ...(filters?.piId ? { pi_id: filters.piId } : {}),
+              ...(filters?.lcId ? { lc_id: filters.lcId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.paymentMethod ? { payment_method: filters.paymentMethod } : {}),
+              ...(filters?.outstandingOnly ? { outstanding_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as SupplierPaymentRow[] }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    getPaymentPipeline: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/payments/pipeline")
+          return { data: response.data.data as PaymentPipelineRow[] }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    planPayment: builder.mutation({
+      async queryFn(payload: {
+        pi_id: number
+        amount: number
+        payment_method?: string
+        payment_type?: string
+        lc_id?: number
+        account_id?: number
+        bank_id?: number
+        bank_ref_no?: string
+        currency_code?: string
+        payment_date?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/payments", pruneEmpty(payload))
+          return { data: response.data.data as SupplierPaymentRow }
+        })
+      },
+      invalidatesTags: ["Commercial", "SupplierPi"],
+    }),
+    /**
+     * Release a payment.
+     *
+     * The one call in this module that spends the budget — committed money
+     * becomes spent money and a credit is drawn down, both in the database. So
+     * the budget is invalidated alongside the commercial screens.
+     */
+    payInstalment: builder.mutation({
+      async queryFn(input: {
+        id: number
+        bank_ref_no?: string
+        payment_date?: string
+        value_date?: string
+        bank_charge?: number
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/payments/" + id + "/pay", pruneEmpty(payload))
+          return { data: response.data.data as SupplierPaymentRow }
+        })
+      },
+      invalidatesTags: ["Commercial", "Budget", "SupplierPi"],
+    }),
+    cancelPayment: builder.mutation({
+      async queryFn(input: { id: number; reason?: string }) {
+        return request(async () => {
+          const response = await api.post("/payments/" + input.id + "/cancel", {
+            ...(input.reason ? { reason: input.reason } : {}),
+          })
+
+          return { data: response.data.data as SupplierPaymentRow }
+        })
+      },
+      invalidatesTags: ["Commercial"],
+    }),
+
+    getGoodsReceipts: builder.query({
+      queryFn: async (filters?: { piId?: number; status?: string; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/goods-receipts", {
+            params: {
+              per_page: 200,
+              ...(filters?.piId ? { pi_id: filters.piId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as GoodsReceiptRow[] }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    getGoodsReceipt: builder.query({
+      queryFn: async (receiptId: number) => {
+        return request(async () => {
+          const response = await api.get("/goods-receipts/" + receiptId)
+          return { data: response.data.data as GoodsReceiptDetail }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    /**
+     * Book a delivery.
+     *
+     * The accepted quantity reaches the stock ledger and advances the
+     * requirement it was bought for, so Requirement goes too.
+     */
+    receiveGoods: builder.mutation({
+      async queryFn(payload: {
+        pi_id: number
+        location_id: number
+        challan_no?: string
+        invoice_no?: string
+        bl_awb_no?: string
+        receive_date?: string
+        is_final_delivery?: boolean
+        remarks?: string
+        lines: Array<{
+          pi_line_id?: number
+          material_id?: number
+          uom_id?: number
+          lot_no?: string
+          received_qty: number
+          accepted_qty?: number
+          rejected_qty?: number
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.post("/goods-receipts", payload)
+          return { data: response.data.data as GoodsReceiptDetail }
+        })
+      },
+      invalidatesTags: ["Commercial", "Requirement", "SupplierPi"],
+    }),
+
+    // ---------------------------------------------------- the pre-booking
+
+    getPreBookings: builder.query({
+      queryFn: async (filters?: {
+        buyerId?: number
+        status?: string
+        openOnly?: boolean
+        fromMonth?: string
+        toMonth?: string
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/pre-bookings", {
+            params: {
+              per_page: 200,
+              ...(filters?.buyerId ? { buyer_id: filters.buyerId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.openOnly ? { open_only: 1 } : {}),
+              ...(filters?.fromMonth ? { from_month: filters.fromMonth } : {}),
+              ...(filters?.toMonth ? { to_month: filters.toMonth } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as PreBookingRow[] }
+        })
+      },
+      providesTags: ["PreBooking"],
+    }),
+    getPreBooking: builder.query({
+      queryFn: async (bookingId: number) => {
+        return request(async () => {
+          const response = await api.get("/pre-bookings/" + bookingId)
+          return { data: response.data.data as PreBookingDetail }
+        })
+      },
+      providesTags: ["PreBooking"],
+    }),
+    getPreBookingTotals: builder.query({
+      queryFn: async (filters?: { fromMonth?: string; toMonth?: string }) => {
+        return request(async () => {
+          const response = await api.get("/pre-bookings/summary", {
+            params: {
+              ...(filters?.fromMonth ? { from_month: filters.fromMonth } : {}),
+              ...(filters?.toMonth ? { to_month: filters.toMonth } : {}),
+            },
+          })
+
+          return { data: response.data.data as PreBookingTotals }
+        })
+      },
+      providesTags: ["PreBooking"],
+    }),
+    createPreBooking: builder.mutation({
+      async queryFn(payload: {
+        buyer_id: number
+        booking_month: string
+        booking_qty: number
+        booking_no?: string
+        style_id?: number
+        season_id?: number
+        gauge_id?: number
+        inspection_date?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/pre-bookings", pruneEmpty(payload))
+          return { data: response.data.data as PreBookingDetail }
+        })
+      },
+      invalidatesTags: ["PreBooking", "Reports"],
+    }),
+    updatePreBooking: builder.mutation({
+      async queryFn(input: {
+        id: number
+        booking_qty?: number
+        confirmed_qty?: number
+        booking_month?: string
+        style_id?: number
+        season_id?: number
+        gauge_id?: number
+        inspection_date?: string
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/pre-bookings/" + id, pruneEmpty(payload))
+          return { data: response.data.data as PreBookingDetail }
+        })
+      },
+      invalidatesTags: ["PreBooking", "Reports"],
+    }),
+    /**
+     * Say that an order was raised against a booking.
+     *
+     * This is the reconciliation: the variance report sums these links rather
+     * than trusting a figure anybody typed.
+     */
+    linkOrderToBooking: builder.mutation({
+      async queryFn(input: { id: number; po_id: number; applied_qty?: number }) {
+        return request(async () => {
+          const response = await api.post("/pre-bookings/" + input.id + "/orders", {
+            po_id: input.po_id,
+            ...(input.applied_qty ? { applied_qty: input.applied_qty } : {}),
+          })
+
+          return { data: response.data.data as PreBookingDetail }
+        })
+      },
+      invalidatesTags: ["PreBooking", "Reports"],
+    }),
+    unlinkOrderFromBooking: builder.mutation({
+      async queryFn(input: { id: number; poId: number }) {
+        return request(async () => {
+          const response = await api.delete(
+            "/pre-bookings/" + input.id + "/orders/" + input.poId
+          )
+
+          return { data: response.data.data as PreBookingDetail }
+        })
+      },
+      invalidatesTags: ["PreBooking", "Reports"],
+    }),
+    cancelPreBooking: builder.mutation({
+      async queryFn(input: { id: number; reason?: string }) {
+        return request(async () => {
+          const response = await api.post("/pre-bookings/" + input.id + "/cancel", {
+            ...(input.reason ? { reason: input.reason } : {}),
+          })
+
+          return { data: response.data.data as PreBookingDetail }
+        })
+      },
+      invalidatesTags: ["PreBooking", "Reports"],
+    }),
+
+    // ------------------------------------------------ the management reports
+
+    getManagementDashboard: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/reports/dashboard")
+          return { data: response.data.data as ManagementDashboard }
+        })
+      },
+      providesTags: ["Reports"],
+    }),
+    getPoTracker: builder.query({
+      queryFn: async (filters?: { buyer?: string; stage?: string; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/reports/po-tracker", {
+            params: {
+              ...(filters?.buyer ? { buyer: filters.buyer } : {}),
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as PoTrackerRow[] }
+        })
+      },
+      providesTags: ["Reports"],
+    }),
+    getOrderBookingSummary: builder.query({
+      queryFn: async (filters?: { fromMonth?: string; toMonth?: string }) => {
+        return request(async () => {
+          const response = await api.get("/reports/order-booking-summary", {
+            params: {
+              ...(filters?.fromMonth ? { from_month: filters.fromMonth } : {}),
+              ...(filters?.toMonth ? { to_month: filters.toMonth } : {}),
+            },
+          })
+
+          return {
+            data: response.data.data as {
+              by_buyer: OrderSummaryRow[]
+              by_month: OrderSummaryRow[]
+            },
+          }
+        })
+      },
+      providesTags: ["Reports"],
+    }),
+    getMonthlyConfirmedQty: builder.query({
+      queryFn: async (filters?: { buyer?: string; year?: number }) => {
+        return request(async () => {
+          const response = await api.get("/reports/monthly-confirmed-qty", {
+            params: {
+              ...(filters?.buyer ? { buyer: filters.buyer } : {}),
+              ...(filters?.year ? { year: filters.year } : {}),
+            },
+          })
+
+          return { data: response.data.data as MonthlyConfirmedRow[] }
+        })
+      },
+      providesTags: ["Reports"],
+    }),
+    getBookingVariance: builder.query({
+      queryFn: async (filters?: { buyer?: string; status?: string; gapsOnly?: boolean }) => {
+        return request(async () => {
+          const response = await api.get("/reports/booking-vs-confirmed", {
+            params: {
+              ...(filters?.buyer ? { buyer: filters.buyer } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.gapsOnly ? { gaps_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as BookingVarianceRow[] }
+        })
+      },
+      providesTags: ["Reports"],
+    }),
+    /** The one report read across both companies — and only when asked. */
+    getProductionSummary: builder.query({
+      queryFn: async (filters?: { bothCompanies?: boolean; stage?: string }) => {
+        return request(async () => {
+          const response = await api.get("/reports/production-summary", {
+            params: {
+              ...(filters?.bothCompanies ? { both_companies: 1 } : {}),
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+            },
+          })
+
+          return { data: response.data.data as ProductionSummaryRow[] }
+        })
+      },
+      providesTags: ["Reports"],
+    }),
+
+    // --------------------------------- the container, and its contents
+
+    getShipments: builder.query({
+      queryFn: async (filters?: {
+        buyerId?: number
+        status?: string
+        openOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/shipments", {
+            params: {
+              per_page: 200,
+              ...(filters?.buyerId ? { buyer_id: filters.buyerId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.openOnly ? { open_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as ShipmentRow[] }
+        })
+      },
+      providesTags: ["Shipment"],
+    }),
+    getShipment: builder.query({
+      queryFn: async (shipmentId: number) => {
+        return request(async () => {
+          const response = await api.get("/shipments/" + shipmentId)
+          return { data: response.data.data as ShipmentRow }
+        })
+      },
+      providesTags: ["Shipment"],
+    }),
+    getShipmentSummary: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/shipments/summary")
+          return { data: response.data.data as ShipmentSummary }
+        })
+      },
+      providesTags: ["Shipment"],
+    }),
+    createShipment: builder.mutation({
+      async queryFn(payload: {
+        buyer_id: number
+        shipment_mode?: string
+        port_of_loading?: string
+        port_of_discharge?: string
+        planned_ship_date?: string
+        eta_destination?: string
+        currency_code?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/shipments", pruneEmpty(payload))
+          return { data: response.data.data as ShipmentRow }
+        })
+      },
+      invalidatesTags: ["Shipment"],
+    }),
+    updateShipment: builder.mutation({
+      async queryFn(input: {
+        id: number
+        shipment_mode?: string
+        invoice_no?: string
+        bl_awb_no?: string
+        container_no?: string
+        port_of_loading?: string
+        port_of_discharge?: string
+        planned_ship_date?: string
+        eta_destination?: string
+        total_cartons?: number
+        gross_weight_kg?: number
+        invoice_value?: number
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/shipments/" + id, pruneEmpty(payload))
+          return { data: response.data.data as ShipmentRow }
+        })
+      },
+      invalidatesTags: ["Shipment"],
+    }),
+    /** What is going in the container. Replaced whole: a loading list is one decision. */
+    replaceShipmentItems: builder.mutation({
+      async queryFn(input: {
+        id: number
+        items: Array<{
+          po_id: number
+          shipped_qty: number
+          po_item_id?: number
+          carton_count?: number
+          remarks?: string
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/shipments/" + input.id + "/items", {
+            items: input.items,
+          })
+
+          return { data: response.data.data as ShipmentRow }
+        })
+      },
+      invalidatesTags: ["Shipment"],
+    }),
+    markShipmentReady: builder.mutation({
+      async queryFn(shipmentId: number) {
+        return request(async () => {
+          const response = await api.post("/shipments/" + shipmentId + "/ready")
+          return { data: response.data.data as ShipmentRow }
+        })
+      },
+      invalidatesTags: ["Shipment"],
+    }),
+    /**
+     * Let it go.
+     *
+     * The database decides: a shipment carrying an order with an outstanding
+     * failed inspection is refused, and it is refused there rather than here so
+     * the rule holds for every route into the data.
+     */
+    releaseShipment: builder.mutation({
+      async queryFn(shipmentId: number) {
+        return request(async () => {
+          const response = await api.post("/shipments/" + shipmentId + "/release")
+          return { data: response.data.data as ShipmentRow }
+        })
+      },
+      invalidatesTags: ["Shipment", "Commercial"],
+    }),
+
+    getMerchandiseSummary: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/orders/summary")
+          const body = response.data.data as Record<string, unknown>
+
+          return {
+            data: {
+              ...body,
+              new_orders: (body.new_orders as ApiPurchaseOrder[]).map(toPurchaseOrder),
+              due_this_month_orders: (
+                body.due_this_month_orders as ApiPurchaseOrder[]
+              ).map(toPurchaseOrder),
+            } as MerchandiseSummary,
+          }
+        })
+      },
+      providesTags: ["Merchandise", "Dashboard"],
+    }),
+
+    // ---------------------------- what the rest of the building can see
+
+    getStockLots: builder.query({
+      queryFn: async (filters?: {
+        category?: string
+        locationType?: string
+        poId?: number
+        inStockOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/stock/inventory", {
+            params: {
+              ...(filters?.category ? { category: filters.category } : {}),
+              ...(filters?.locationType ? { location_type: filters.locationType } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.inStockOnly ? { in_stock_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as StockLotRow[] }
+        })
+      },
+      providesTags: ["Stock"],
+    }),
+    /** Has anybody bought what my order needs, and will it arrive in time. */
+    getSourcingOrders: builder.query({
+      queryFn: async (filters?: {
+        poId?: number
+        supplierId?: number
+        liveOnly?: boolean
+        overdueOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/sourcing/supplier-orders", {
+            params: {
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.supplierId ? { supplier_id: filters.supplierId } : {}),
+              ...(filters?.liveOnly ? { live_only: 1 } : {}),
+              ...(filters?.overdueOnly ? { overdue_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as SourcingOrderRow[] }
+        })
+      },
+      providesTags: ["Requirement", "Yarn"],
+    }),
+
+    // -------------------------------------------------- the master data
+
+    getMasterBuyers: builder.query({
+      queryFn: async (filters?: { search?: string; activeOnly?: boolean }) => {
+        return request(async () => {
+          const response = await api.get("/masters/buyers", {
+            params: {
+              ...(filters?.search ? { search: filters.search } : {}),
+              ...(filters?.activeOnly ? { active_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as MasterBuyer[] }
+        })
+      },
+      providesTags: ["Masters"],
+    }),
+    createMasterBuyer: builder.mutation({
+      async queryFn(payload: {
+        buyer_code: string
+        buyer_name: string
+        country?: string
+        default_currency?: string
+        payment_terms?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/masters/buyers", pruneEmpty(payload))
+          return { data: response.data.data as { id: number; buyer_code: string } }
+        })
+      },
+      invalidatesTags: ["Masters", "Merchandise"],
+    }),
+    updateMasterBuyer: builder.mutation({
+      async queryFn(input: {
+        id: number
+        buyer_name?: string
+        country?: string
+        default_currency?: string
+        payment_terms?: string
+        status?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/masters/buyers/" + id, pruneEmpty(payload))
+          return { data: response.data.data as { id: number } }
+        })
+      },
+      invalidatesTags: ["Masters", "Merchandise"],
+    }),
+    createBuyerBrand: builder.mutation({
+      async queryFn(input: { id: number; brand_name: string; brand_code?: string }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/masters/buyers/" + id + "/brands", pruneEmpty(payload))
+          return { data: response.data.data as { id: number; brand_name: string } }
+        })
+      },
+      invalidatesTags: ["Masters"],
+    }),
+    deactivateMasterBuyer: builder.mutation({
+      async queryFn(buyerId: number) {
+        return request(async () => {
+          const response = await api.post("/masters/buyers/" + buyerId + "/deactivate")
+          return { data: response.data.data as { id: number; status: string } }
+        })
+      },
+      invalidatesTags: ["Masters", "Merchandise"],
+    }),
+
+    getMasterSuppliers: builder.query({
+      queryFn: async (filters?: {
+        search?: string
+        supplierType?: string
+        activeOnly?: boolean
+      }) => {
+        return request(async () => {
+          const response = await api.get("/masters/suppliers", {
+            params: {
+              ...(filters?.search ? { search: filters.search } : {}),
+              ...(filters?.supplierType ? { supplier_type: filters.supplierType } : {}),
+              ...(filters?.activeOnly ? { active_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as MasterSupplier[] }
+        })
+      },
+      providesTags: ["Masters"],
+    }),
+    createMasterSupplier: builder.mutation({
+      async queryFn(payload: {
+        supplier_code: string
+        supplier_name: string
+        supplier_type: string
+        country?: string
+        address?: string
+        default_currency?: string
+        lead_time_days?: number
+        notes?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/masters/suppliers", pruneEmpty(payload))
+          return { data: response.data.data as { id: number; supplier_code: string } }
+        })
+      },
+      invalidatesTags: ["Masters", "Yarn", "Store"],
+    }),
+    updateMasterSupplier: builder.mutation({
+      async queryFn(input: {
+        id: number
+        supplier_name?: string
+        supplier_type?: string
+        country?: string
+        address?: string
+        default_currency?: string
+        lead_time_days?: number
+        rating?: number
+        notes?: string
+        status?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/masters/suppliers/" + id, pruneEmpty(payload))
+          return { data: response.data.data as { id: number } }
+        })
+      },
+      invalidatesTags: ["Masters", "Yarn", "Store"],
+    }),
+    deactivateMasterSupplier: builder.mutation({
+      async queryFn(supplierId: number) {
+        return request(async () => {
+          const response = await api.post("/masters/suppliers/" + supplierId + "/deactivate")
+          return { data: response.data.data as { id: number; status: string } }
+        })
+      },
+      invalidatesTags: ["Masters", "Yarn", "Store"],
+    }),
+
+    getMasterStyles: builder.query({
+      queryFn: async (filters?: { buyerId?: number; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/masters/styles", {
+            params: {
+              ...(filters?.buyerId ? { buyer_id: filters.buyerId } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as MasterStyle[] }
+        })
+      },
+      providesTags: ["Masters"],
+    }),
+    createMasterStyle: builder.mutation({
+      async queryFn(payload: {
+        style_no: string
+        style_name: string
+        buyer_id: number
+        season_id?: number
+        gauge_id?: number
+        quality?: string
+        description?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/masters/styles", pruneEmpty(payload))
+          return { data: response.data.data as { id: number; style_no: string } }
+        })
+      },
+      invalidatesTags: ["Masters", "Merchandise"],
+    }),
+    updateMasterStyle: builder.mutation({
+      async queryFn(input: {
+        id: number
+        style_name?: string
+        season_id?: number
+        gauge_id?: number
+        quality?: string
+        description?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/masters/styles/" + id, pruneEmpty(payload))
+          return { data: response.data.data as { id: number } }
+        })
+      },
+      invalidatesTags: ["Masters", "Merchandise"],
+    }),
+
+    getMasterMaterials: builder.query({
+      queryFn: async (filters?: {
+        category?: string
+        search?: string
+        activeOnly?: boolean
+      }) => {
+        return request(async () => {
+          const response = await api.get("/masters/materials", {
+            params: {
+              ...(filters?.category ? { category: filters.category } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+              ...(filters?.activeOnly ? { active_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as MasterMaterial[] }
+        })
+      },
+      providesTags: ["Masters"],
+    }),
+    createMasterMaterial: builder.mutation({
+      async queryFn(payload: {
+        material_code: string
+        material_name: string
+        material_category: string
+        uom_id: number
+        type_id?: number
+        composition?: string
+        count_or_spec?: string
+        colour_id?: number
+        reorder_level?: number
+      }) {
+        return request(async () => {
+          const response = await api.post("/masters/materials", pruneEmpty(payload))
+          return { data: response.data.data as { id: number; material_code: string } }
+        })
+      },
+      invalidatesTags: ["Masters", "Yarn", "Store"],
+    }),
+    updateMasterMaterial: builder.mutation({
+      async queryFn(input: {
+        id: number
+        material_name?: string
+        material_category?: string
+        uom_id?: number
+        type_id?: number
+        composition?: string
+        count_or_spec?: string
+        colour_id?: number
+        reorder_level?: number
+        is_active?: boolean
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/masters/materials/" + id, pruneEmpty(payload))
+          return { data: response.data.data as { id: number } }
+        })
+      },
+      invalidatesTags: ["Masters", "Yarn", "Store"],
+    }),
+
+    // ----------------------------------------- what one garment takes
+
+    getDesignRequests: builder.query({
+      queryFn: async (filters?: {
+        poId?: number
+        status?: string
+        queue?: "design" | "merchandising" | "all"
+        includeSuperseded?: boolean
+      }) => {
+        return request(async () => {
+          const response = await api.get("/design-requests", {
+            params: {
+              per_page: 200,
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.queue ? { queue: filters.queue } : {}),
+              ...(filters?.includeSuperseded ? { include_superseded: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as DesignRequest[] }
+        })
+      },
+      providesTags: ["Design"],
+    }),
+    getDesignRequest: builder.query({
+      queryFn: async (requestId: number) => {
+        return request(async () => {
+          const response = await api.get("/design-requests/" + requestId)
+          return { data: response.data.data as DesignRequest }
+        })
+      },
+      providesTags: ["Design"],
+    }),
+    getDesignQueueSummary: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/design-requests/summary")
+          return { data: response.data.data as DesignQueueSummary }
+        })
+      },
+      providesTags: ["Design"],
+    }),
+    createDesignRequest: builder.mutation({
+      async queryFn(payload: { po_id: number; remarks?: string }) {
+        return request(async () => {
+          const response = await api.post("/design-requests", pruneEmpty(payload))
+          return { data: response.data.data as DesignRequest }
+        })
+      },
+      invalidatesTags: ["Design", "Merchandise"],
+    }),
+    /** The lines are replaced whole: a sheet is reviewed as a document. */
+    replaceDesignLines: builder.mutation({
+      async queryFn(input: {
+        id: number
+        lines: Array<{
+          material_id: number
+          uom_id: number
+          consumption_per_unit: number
+          colour_id?: number
+          size_id?: number
+          wastage_pct?: number
+          remarks?: string
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/design-requests/" + input.id + "/lines", {
+            lines: input.lines,
+          })
+
+          return { data: response.data.data as DesignRequest }
+        })
+      },
+      invalidatesTags: ["Design"],
+    }),
+    submitDesignRequest: builder.mutation({
+      async queryFn(requestId: number) {
+        return request(async () => {
+          const response = await api.post("/design-requests/" + requestId + "/submit")
+          return { data: response.data.data as DesignRequest }
+        })
+      },
+      invalidatesTags: ["Design"],
+    }),
+    approveDesignRequest: builder.mutation({
+      async queryFn(requestId: number) {
+        return request(async () => {
+          const response = await api.post("/design-requests/" + requestId + "/approve")
+          return { data: response.data.data as DesignRequest }
+        })
+      },
+      invalidatesTags: ["Design", "Requirement"],
+    }),
+    rejectDesignRequest: builder.mutation({
+      async queryFn(input: { id: number; reason: string }) {
+        return request(async () => {
+          const response = await api.post("/design-requests/" + input.id + "/reject", {
+            reason: input.reason,
+          })
+
+          return { data: response.data.data as DesignRequest }
+        })
+      },
+      invalidatesTags: ["Design"],
+    }),
+    /** A new revision starting from the approved one, which stays as it was. */
+    reviseDesignRequest: builder.mutation({
+      async queryFn(input: { id: number; reason: string }) {
+        return request(async () => {
+          const response = await api.post("/design-requests/" + input.id + "/revise", {
+            reason: input.reason,
+          })
+
+          return { data: response.data.data as DesignRequest }
+        })
+      },
+      invalidatesTags: ["Design"],
+    }),
+
+    // ---------------------------------- the ledger and the hand-overs
+
+    /** The nine floors, in the order work passes through them. */
+    getProductionStages: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/production/stages")
+          return { data: response.data.data as ProductionStageRow[] }
+        })
+      },
+      providesTags: ["Production"],
+    }),
+    getStockMovements: builder.query({
+      queryFn: async (filters?: {
+        stockItemId?: number
+        materialId?: number
+        poId?: number
+        movementType?: string
+        fromDate?: string
+        toDate?: string
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/stock/movements", {
+            params: {
+              per_page: 200,
+              ...(filters?.stockItemId ? { stock_item_id: filters.stockItemId } : {}),
+              ...(filters?.materialId ? { material_id: filters.materialId } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.movementType ? { movement_type: filters.movementType } : {}),
+              ...(filters?.fromDate ? { from_date: filters.fromDate } : {}),
+              ...(filters?.toDate ? { to_date: filters.toDate } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as StockMovementRow[] }
+        })
+      },
+      providesTags: ["Stock"],
+    }),
+    /** One lot's whole story, oldest first, with the balance after each entry. */
+    getLotHistory: builder.query({
+      queryFn: async (stockItemId: number) => {
+        return request(async () => {
+          const response = await api.get("/stock/lots/" + stockItemId + "/history")
+          return { data: response.data.data as LotHistory }
+        })
+      },
+      providesTags: ["Stock"],
+    }),
+
+    getTransfers: builder.query({
+      queryFn: async (filters?: {
+        poId?: number
+        toStageId?: number
+        status?: string
+        openOnly?: boolean
+      }) => {
+        return request(async () => {
+          const response = await api.get("/transfers", {
+            params: {
+              per_page: 200,
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.toStageId ? { to_stage_id: filters.toStageId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.openOnly ? { open_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as ProductionTransferRow[] }
+        })
+      },
+      providesTags: ["Production"],
+    }),
+    getTransferSummary: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/transfers/summary")
+          return { data: response.data.data as TransferSummary }
+        })
+      },
+      providesTags: ["Production"],
+    }),
+    createTransfer: builder.mutation({
+      async queryFn(payload: {
+        po_id: number
+        to_stage_id: number
+        transferred_qty: number
+        from_stage_id?: number
+        transfer_date?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/transfers", pruneEmpty(payload))
+          return { data: response.data.data as ProductionTransferRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+    /** The receiving floor's own count, which is what gets recorded. */
+    receiveTransfer: builder.mutation({
+      async queryFn(input: { id: number; received_qty: number; remarks?: string }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/transfers/" + id + "/receive", pruneEmpty(payload))
+          return { data: response.data.data as ProductionTransferRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+    /**
+     * Close a dispute by explaining it.
+     *
+     * The counts stay exactly as they were taken — rewriting one to make them
+     * agree is how a floor's losses stop being visible.
+     */
+    settleTransfer: builder.mutation({
+      async queryFn(input: { id: number; explanation: string }) {
+        return request(async () => {
+          const response = await api.post("/transfers/" + input.id + "/settle", {
+            explanation: input.explanation,
+          })
+
+          return { data: response.data.data as ProductionTransferRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+
+    // --------------------------------------------------- the notifications
+
+    getNotifications: builder.query({
+      queryFn: async (filters?: { unreadOnly?: boolean; category?: string; limit?: number }) => {
+        return request(async () => {
+          const response = await api.get("/notifications", {
+            params: {
+              ...(filters?.unreadOnly ? { unread_only: 1 } : {}),
+              ...(filters?.category ? { category: filters.category } : {}),
+              ...(filters?.limit ? { limit: filters.limit } : {}),
+            },
+          })
+
+          return { data: response.data.data as AppNotification[] }
+        })
+      },
+      providesTags: ["Notifications"],
+    }),
+    /** Its own endpoint because it is polled and the list is not. */
+    getNotificationCount: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/notifications/unread-count")
+          return { data: response.data.data as NotificationCount }
+        })
+      },
+      providesTags: ["Notifications"],
+    }),
+    markNotificationRead: builder.mutation({
+      async queryFn(notificationId: number) {
+        return request(async () => {
+          const response = await api.post("/notifications/" + notificationId + "/read")
+          return { data: response.data.data as { id: number; is_read: boolean } }
+        })
+      },
+      invalidatesTags: ["Notifications"],
+    }),
+    markAllNotificationsRead: builder.mutation({
+      async queryFn() {
+        return request(async () => {
+          const response = await api.post("/notifications/read-all")
+          return { data: response.data.data as { marked: number } }
+        })
+      },
+      invalidatesTags: ["Notifications"],
+    }),
+
+    getNotificationRules: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/notification-rules")
+          return { data: response.data.data as NotificationRule[] }
+        })
+      },
+      providesTags: ["Notifications"],
+    }),
+    updateNotificationRule: builder.mutation({
+      async queryFn(input: {
+        id: number
+        notify_role_id?: number
+        notify_creator?: boolean
+        notification_type?: NotificationTone
+        threshold_value?: number
+        is_active?: boolean
+        event_name?: string
+        description?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/notification-rules/" + id, payload)
+          return { data: response.data.data as NotificationRule[] }
+        })
+      },
+      invalidatesTags: ["Notifications"],
+    }),
+
+    // ------------------------------------ the shape of a buyer's order
+
+    getPoStructure: builder.query({
+      queryFn: async (poId: number) => {
+        return request(async () => {
+          const response = await api.get("/orders/" + poId + "/structure")
+          return { data: response.data.data as PoStructure }
+        })
+      },
+      providesTags: ["Merchandise"],
+    }),
+    getParties: builder.query({
+      queryFn: async (filters?: { buyerId?: number; partyType?: string; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/parties", {
+            params: {
+              ...(filters?.buyerId ? { buyer_id: filters.buyerId } : {}),
+              ...(filters?.partyType ? { party_type: filters.partyType } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as PartyRecord[] }
+        })
+      },
+      providesTags: ["Merchandise"],
+    }),
+    createParty: builder.mutation({
+      async queryFn(payload: {
+        party_name: string
+        party_type: string
+        party_code?: string
+        buyer_id?: number
+        contact_person?: string
+        phone?: string
+        email?: string
+        address?: string
+        country?: string
+        country_code?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/parties", pruneEmpty(payload))
+          return { data: response.data.data as { id: number; party_name: string } }
+        })
+      },
+      invalidatesTags: ["Merchandise"],
+    }),
+
+    /**
+     * Each part is replaced whole.
+     *
+     * These come off a document as a set, so a re-read is a new set rather than
+     * an edit of the old one — merging two sets of countries by hand is how a
+     * country stays behind after the buyer has dropped it.
+     */
+    replacePoReferences: builder.mutation({
+      async queryFn(input: {
+        poId: number
+        references: Array<{
+          ref_type: string
+          ref_value: string
+          ref_label?: string
+          is_primary?: boolean
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/orders/" + input.poId + "/references", {
+            references: input.references,
+          })
+
+          return { data: response.data.data as PoStructure }
+        })
+      },
+      invalidatesTags: ["Merchandise"],
+    }),
+    replacePoParties: builder.mutation({
+      async queryFn(input: {
+        poId: number
+        parties: Array<{
+          role_type: PartyRoleType
+          party_id?: number
+          party_name?: string
+          address?: string
+          country?: string
+          contact_person?: string
+          po_item_id?: number
+          distribution_id?: number
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/orders/" + input.poId + "/parties", {
+            parties: input.parties,
+          })
+
+          return { data: response.data.data as PoStructure }
+        })
+      },
+      invalidatesTags: ["Merchandise"],
+    }),
+    replacePoDistributions: builder.mutation({
+      async queryFn(input: {
+        poId: number
+        distributions: Array<{
+          country_code?: string
+          country_name?: string
+          assortment_code?: string
+          colourway?: string
+          colour_id?: number
+          ship_to_party_id?: number
+          distribution_qty?: number
+          port_of_loading?: string
+          transport_mode?: string
+          cargo_closing_date?: string
+          cancel_date?: string
+          delivery_date?: string
+          remarks?: string
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/orders/" + input.poId + "/distributions", {
+            distributions: input.distributions,
+          })
+
+          return { data: response.data.data as PoStructure }
+        })
+      },
+      invalidatesTags: ["Merchandise"],
+    }),
+    replacePoPacking: builder.mutation({
+      async queryFn(input: {
+        poId: number
+        packing: Array<{
+          distribution_id?: number
+          po_item_id?: number
+          box_no?: string
+          carton_no?: string
+          pack_type?: string
+          colour_id?: number
+          size_id?: number
+          ean_code?: string
+          qty_per_box?: number
+          box_count?: number
+          packs_per_bundle?: number
+          net_weight_kg?: number
+          gross_weight_kg?: number
+          carton_dimensions?: string
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/orders/" + input.poId + "/packing", {
+            packing: input.packing,
+          })
+
+          return { data: response.data.data as PoStructure }
+        })
+      },
+      invalidatesTags: ["Merchandise"],
+    }),
+    replaceLinePrices: builder.mutation({
+      async queryFn(input: {
+        poItemId: number
+        prices: Array<{
+          price_type: string
+          amount: number
+          currency_code?: string
+          is_total?: boolean
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/order-lines/" + input.poItemId + "/prices", {
+            prices: input.prices,
+          })
+
+          return { data: response.data.data as PoStructure }
+        })
+      },
+      invalidatesTags: ["Merchandise"],
+    }),
+    replaceLineCodes: builder.mutation({
+      async queryFn(input: {
+        poItemId: number
+        codes: Array<{ code_type: string; code_value: string }>
+      }) {
+        return request(async () => {
+          const response = await api.put("/order-lines/" + input.poItemId + "/codes", {
+            codes: input.codes,
+          })
+
+          return { data: response.data.data as PoStructure }
+        })
+      },
+      invalidatesTags: ["Merchandise"],
+    }),
+
+    // ----------------------------------------------------------- the store
+
+    getStoreDashboard: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/store/dashboard")
+          return { data: response.data.data as StoreDashboard }
+        })
+      },
+      providesTags: ["Store"],
+    }),
+    getStoreOrders: builder.query({
+      queryFn: async (filters?: { inspectionStatus?: string; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/store/orders", {
+            params: {
+              ...(filters?.inspectionStatus ? { inspection_status: filters.inspectionStatus } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as StoreOrderSnapshot[] }
+        })
+      },
+      providesTags: ["Store"],
+    }),
+    updateStoreOrder: builder.mutation({
+      async queryFn(input: { poId: number; eta?: string; supplier_id?: number; remarks?: string }) {
+        const { poId, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/store/orders/" + poId, pruneEmpty(payload))
+          return { data: response.data.data as { po_id: number } }
+        })
+      },
+      invalidatesTags: ["Store"],
+    }),
+
+    getStoreReceipts: builder.query({
+      queryFn: async (filters?: {
+        poId?: number
+        status?: string
+        awaitingOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/store/receipts", {
+            params: {
+              per_page: 200,
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.awaitingOnly ? { awaiting_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as StoreReceipt[] }
+        })
+      },
+      providesTags: ["Store"],
+    }),
+    /** A delivery at the gate. Nothing is stock until a line is inspected. */
+    createStoreReceipt: builder.mutation({
+      async queryFn(payload: {
+        po_id: number
+        supplier_id: number
+        location_id: number
+        lines: Array<{
+          material_id: number
+          uom_id: number
+          received_qty: number
+          remarks?: string
+        }>
+        supplier_order_id?: number
+        challan_no?: string
+        batch_number?: string
+        receive_date?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/store/receipts", pruneEmpty(payload))
+          return { data: response.data.data as StoreReceipt }
+        })
+      },
+      invalidatesTags: ["Store"],
+    }),
+    /** The verdict on one line — and the thing that puts it on the shelf. */
+    inspectStoreLine: builder.mutation({
+      async queryFn(input: {
+        lineId: number
+        accepted_qty: number
+        rejected_qty?: number
+        rejection_reason?: string
+        remarks?: string
+      }) {
+        const { lineId, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post(
+            "/store/receipt-lines/" + lineId + "/inspect",
+            pruneEmpty(payload)
+          )
+
+          return { data: response.data.data as StoreReceipt }
+        })
+      },
+      invalidatesTags: ["Store"],
+    }),
+    getStoreInspections: builder.query({
+      queryFn: async (filters?: {
+        receiptId?: number
+        inspectionStatus?: string
+        rejectedOnly?: boolean
+      }) => {
+        return request(async () => {
+          const response = await api.get("/store/inspections", {
+            params: {
+              per_page: 200,
+              ...(filters?.receiptId ? { receipt_id: filters.receiptId } : {}),
+              ...(filters?.inspectionStatus ? { inspection_status: filters.inspectionStatus } : {}),
+              ...(filters?.rejectedOnly ? { rejected_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as StoreInspectionRow[] }
+        })
+      },
+      providesTags: ["Store"],
+    }),
+
+    getStoreRequisitions: builder.query({
+      queryFn: async (filters?: { status?: string; stage?: string; openOnly?: boolean }) => {
+        return request(async () => {
+          const response = await api.get("/store/requisitions", {
+            params: {
+              per_page: 200,
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+              ...(filters?.openOnly ? { open_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as StoreRequisitionRow[] }
+        })
+      },
+      providesTags: ["Store", "Production"],
+    }),
+    approveStoreRequisition: builder.mutation({
+      async queryFn(requisitionId: number) {
+        return request(async () => {
+          const response = await api.post("/store/requisitions/" + requisitionId + "/approve")
+          return { data: response.data.data as { id: number; status: string } }
+        })
+      },
+      invalidatesTags: ["Store", "Production"],
+    }),
+
+    getStoreIssues: builder.query({
+      queryFn: async (filters?: { poId?: number; requisitionId?: number; stage?: string }) => {
+        return request(async () => {
+          const response = await api.get("/store/issues", {
+            params: {
+              per_page: 200,
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.requisitionId ? { requisition_id: filters.requisitionId } : {}),
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+            },
+          })
+
+          return { data: response.data.data as StoreIssueRow[] }
+        })
+      },
+      providesTags: ["Store", "Production"],
+    }),
+    /**
+     * Hand the goods over.
+     *
+     * Naming the requisition line is what makes the floor's request fill up as
+     * the goods leave, so the store does not send them twice.
+     */
+    createStoreIssue: builder.mutation({
+      async queryFn(payload: {
+        lines: Array<{
+          stock_item_id: number
+          issued_qty: number
+          requisition_line_id?: number
+          remarks?: string
+        }>
+        to_location_id: number
+        requisition_id?: number
+        po_id?: number
+        to_stage?: string
+        issue_date?: string
+        received_by_name?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/store/issues", pruneEmpty(payload))
+          return { data: response.data.data as StoreIssueRow }
+        })
+      },
+      invalidatesTags: ["Store", "Production"],
+    }),
+
+    getStoreInventory: builder.query({
+      queryFn: async (filters?: {
+        materialId?: number
+        poId?: number
+        inStockOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/store/inventory", {
+            params: {
+              ...(filters?.materialId ? { material_id: filters.materialId } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.inStockOnly ? { in_stock_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as StoreStockRow[] }
+        })
+      },
+      providesTags: ["Store"],
+    }),
+
+    // ------------------------------------------------------------ the yarn
+
+    getYarnDashboard: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/yarn/dashboard")
+          return { data: response.data.data as YarnDashboard }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+
+    getYarnRequests: builder.query({
+      queryFn: async (filters?: {
+        poId?: number
+        status?: string
+        openOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/requests", {
+            params: {
+              per_page: 200,
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.openOnly ? { open_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as YarnCheckRequest[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    getYarnRequest: builder.query({
+      queryFn: async (requestId: number) => {
+        return request(async () => {
+          const response = await api.get("/yarn/requests/" + requestId)
+          return { data: response.data.data as YarnCheckRequestDetail }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    createYarnRequest: builder.mutation({
+      async queryFn(payload: {
+        po_id: number
+        yarn_composition: string
+        uom_id: number
+        required_qty: number
+        material_id?: number
+        colour_id?: number
+        required_by_date?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/yarn/requests", pruneEmpty(payload))
+          return { data: response.data.data as YarnCheckRequest }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+    /** The store's answer. The shortfall follows from it; nobody types one. */
+    recordYarnAvailability: builder.mutation({
+      async queryFn(input: {
+        id: number
+        available_qty: number
+        material_id?: number
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/yarn/requests/" + id + "/availability", payload)
+          return { data: response.data.data as YarnCheckRequest }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+
+    createYarnQuotation: builder.mutation({
+      async queryFn(input: {
+        id: number
+        supplier_id: number
+        unit_price: number
+        quoted_qty?: number
+        item_category?: string
+        item_description?: string
+        currency_code?: string
+        lead_time_days?: number
+        valid_until?: string
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post(
+            "/yarn/requests/" + id + "/quotations",
+            pruneEmpty(payload)
+          )
+
+          return { data: response.data.data as YarnQuotation }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+    selectYarnQuotation: builder.mutation({
+      async queryFn(quotationId: number) {
+        return request(async () => {
+          const response = await api.post("/yarn/quotations/" + quotationId + "/select")
+          return { data: response.data.data as YarnQuotation }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+
+    getYarnOrders: builder.query({
+      queryFn: async (filters?: {
+        supplierId?: number
+        poId?: number
+        status?: string
+        liveOnly?: boolean
+        overdueOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/orders", {
+            params: {
+              per_page: 200,
+              ...(filters?.supplierId ? { supplier_id: filters.supplierId } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.liveOnly ? { live_only: 1 } : {}),
+              ...(filters?.overdueOnly ? { overdue_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as YarnSupplierOrder[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    getYarnOrder: builder.query({
+      queryFn: async (orderId: number) => {
+        return request(async () => {
+          const response = await api.get("/yarn/orders/" + orderId)
+          return { data: response.data.data as YarnSupplierOrderDetail }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    createYarnOrder: builder.mutation({
+      async queryFn(payload: {
+        ordered_qty: number
+        supplier_id?: number
+        quotation_id?: number
+        request_id?: number
+        po_id?: number
+        material_id?: number
+        item_category?: string
+        yarn_type?: string
+        item_name?: string
+        colour_id?: number
+        uom_id?: number
+        unit_price?: number
+        currency_code?: string
+        expected_arrival?: string
+        status?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/yarn/orders", pruneEmpty(payload))
+          return { data: response.data.data as YarnSupplierOrder }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+    updateYarnOrder: builder.mutation({
+      async queryFn(input: {
+        id: number
+        expected_arrival?: string
+        delivery_date?: string
+        status?: string
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/yarn/orders/" + id, pruneEmpty(payload))
+          return { data: response.data.data as YarnSupplierOrder }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+
+    getYarnBatches: builder.query({
+      queryFn: async (filters?: {
+        supplierOrderId?: number
+        inspectionStatus?: string
+        awaitingOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/batches", {
+            params: {
+              per_page: 200,
+              ...(filters?.supplierOrderId ? { supplier_order_id: filters.supplierOrderId } : {}),
+              ...(filters?.inspectionStatus ? { inspection_status: filters.inspectionStatus } : {}),
+              ...(filters?.awaitingOnly ? { awaiting_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as YarnDeliveryBatch[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    /** A lot at the gate. Arriving is not receiving: no stock moves yet. */
+    recordYarnArrival: builder.mutation({
+      async queryFn(input: {
+        id: number
+        batch_number: string
+        quantity: number
+        challan_no?: string
+        po_id?: number
+        uom_id?: number
+        delivery_date?: string
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/yarn/orders/" + id + "/batches", pruneEmpty(payload))
+          return { data: response.data.data as YarnDeliveryBatch }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+    /** The verdict, and the thing that actually puts the lot in stock. */
+    inspectYarnBatch: builder.mutation({
+      async queryFn(input: {
+        id: number
+        accepted_qty: number
+        rejected_qty?: number
+        location_id?: number
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/yarn/batches/" + id + "/inspect", pruneEmpty(payload))
+          return { data: response.data.data as YarnDeliveryBatch }
+        })
+      },
+      invalidatesTags: ["Yarn", "Production"],
+    }),
+
+    getSwatchCards: builder.query({
+      queryFn: async (filters?: {
+        poId?: number
+        approvalStatus?: string
+        pendingOnly?: boolean
+      }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/swatches", {
+            params: {
+              per_page: 200,
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.approvalStatus ? { approval_status: filters.approvalStatus } : {}),
+              ...(filters?.pendingOnly ? { pending_only: 1 } : {}),
+            },
+          })
+
+          return { data: response.data.data as SwatchCard[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    submitSwatchCard: builder.mutation({
+      async queryFn(payload: {
+        po_id?: number
+        supplier_order_id?: number
+        batch_id?: number
+        colour_id?: number
+        submitted_at?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/yarn/swatches", pruneEmpty(payload))
+          return { data: response.data.data as SwatchCard }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+    /** The buyer's answer on shade — which is what opens or shuts the floor. */
+    decideSwatchCard: builder.mutation({
+      async queryFn(input: {
+        id: number
+        approval_status: "Approved" | "Rejected" | "Resubmit"
+        reason?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/yarn/swatches/" + id + "/decision", payload)
+          return { data: response.data.data as SwatchCard }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+
+    getYarnTestReports: builder.query({
+      queryFn: async (filters?: {
+        batchId?: number
+        swatchId?: number
+        overallResult?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/test-reports", {
+            params: {
+              per_page: 200,
+              ...(filters?.batchId ? { batch_id: filters.batchId } : {}),
+              ...(filters?.swatchId ? { swatch_id: filters.swatchId } : {}),
+              ...(filters?.overallResult ? { overall_result: filters.overallResult } : {}),
+            },
+          })
+
+          return { data: response.data.data as YarnTestReport[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    createYarnTestReport: builder.mutation({
+      async queryFn(payload: {
+        overall_result: "Pass" | "Fail" | "Conditional Pass"
+        batch_id?: number
+        inspection_id?: number
+        swatch_id?: number
+        test_category?: string
+        tested_at?: string
+        remarks?: string
+        parameters?: Array<{
+          parameter_name: string
+          measured_value: string
+          tolerance_min?: number
+          tolerance_max?: number
+          result: "Pass" | "Fail"
+        }>
+      }) {
+        return request(async () => {
+          const response = await api.post("/yarn/test-reports", pruneEmpty(payload))
+          return { data: response.data.data as YarnTestReport }
+        })
+      },
+      invalidatesTags: ["Yarn"],
+    }),
+
+    getYarnInventory: builder.query({
+      queryFn: async (filters?: {
+        locationCode?: string
+        supplierId?: number
+        poId?: number
+        lowOnly?: boolean
+        inStockOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/inventory", {
+            params: {
+              ...(filters?.locationCode ? { location_code: filters.locationCode } : {}),
+              ...(filters?.supplierId ? { supplier_id: filters.supplierId } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.lowOnly ? { low_only: 1 } : {}),
+              ...(filters?.inStockOnly ? { in_stock_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as YarnInventoryRow[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    /** Lead times against what was agreed, and lots rejected as a share. */
+    getSupplierPerformance: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/yarn/supplier-performance")
+          return { data: response.data.data as SupplierPerformanceRow[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+
+    getIssuableLots: builder.query({
+      queryFn: async (filters?: { poId?: number; materialId?: number }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/issuable-lots", {
+            params: {
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.materialId ? { material_id: filters.materialId } : {}),
+            },
+          })
+
+          return { data: response.data.data as IssuableLot[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    getYarnIssues: builder.query({
+      queryFn: async (filters?: { poId?: number; status?: string }) => {
+        return request(async () => {
+          const response = await api.get("/yarn/issues", {
+            params: {
+              per_page: 200,
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+            },
+          })
+
+          return { data: response.data.data as YarnIssue[] }
+        })
+      },
+      providesTags: ["Yarn"],
+    }),
+    createYarnIssue: builder.mutation({
+      async queryFn(payload: {
+        lines: Array<{ stock_item_id: number; issued_qty: number; remarks?: string }>
+        po_id?: number
+        to_location_id?: number
+        issue_date?: string
+        received_by_name?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/yarn/issues", pruneEmpty(payload))
+          return { data: response.data.data as YarnIssue }
+        })
+      },
+      invalidatesTags: ["Yarn", "Production"],
+    }),
+
+    // -------------------------------------------------------- the capacity
+
+    getCapacityPools: builder.query({
+      queryFn: async (filters?: {
+        unitId?: number
+        gaugeId?: number
+        fromMonth?: string
+        toMonth?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/capacity", {
+            params: {
+              per_page: 200,
+              ...(filters?.unitId ? { unit_id: filters.unitId } : {}),
+              ...(filters?.gaugeId ? { gauge_id: filters.gaugeId } : {}),
+              ...(filters?.fromMonth ? { from_month: filters.fromMonth } : {}),
+              ...(filters?.toMonth ? { to_month: filters.toMonth } : {}),
+            },
+          })
+
+          return { data: response.data.data as CapacityPoolRow[] }
+        })
+      },
+      providesTags: ["Capacity"],
+    }),
+    getCapacityPool: builder.query({
+      queryFn: async (capacityId: number) => {
+        return request(async () => {
+          const response = await api.get("/capacity/" + capacityId)
+          return { data: response.data.data as CapacityPoolDetail }
+        })
+      },
+      providesTags: ["Capacity"],
+    }),
+    getCapacityTotals: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/capacity/summary")
+          return { data: response.data.data as CapacityTotals }
+        })
+      },
+      providesTags: ["Capacity"],
+    }),
+    getMachines: builder.query({
+      queryFn: async (filters?: { unitId?: number; gaugeId?: number; status?: string }) => {
+        return request(async () => {
+          const response = await api.get("/capacity/machines", {
+            params: {
+              ...(filters?.unitId ? { unit_id: filters.unitId } : {}),
+              ...(filters?.gaugeId ? { gauge_id: filters.gaugeId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+            },
+          })
+
+          return { data: response.data.data as MachineRow[] }
+        })
+      },
+      providesTags: ["Capacity"],
+    }),
+    getStandardMinutes: builder.query({
+      queryFn: async (filters?: { styleId?: number }) => {
+        return request(async () => {
+          const response = await api.get("/capacity/standard-minutes", {
+            params: filters?.styleId ? { style_id: filters.styleId } : {},
+          })
+
+          return { data: response.data.data as StandardMinutesRow[] }
+        })
+      },
+      providesTags: ["Capacity"],
+    }),
+    openCapacityMonth: builder.mutation({
+      async queryFn(payload: {
+        unit_id: number
+        gauge_id: number
+        capacity_month: string
+        prod_stage_id?: number
+        machine_count?: number
+        working_days?: number
+        shifts_per_day?: number
+        minutes_per_shift?: number
+        efficiency_pct?: number
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/capacity", pruneEmpty(payload))
+          return { data: response.data.data as CapacityPoolRow }
+        })
+      },
+      invalidatesTags: ["Capacity"],
+    }),
+    reviseCapacityMonth: builder.mutation({
+      async queryFn(input: {
+        id: number
+        machine_count?: number
+        working_days?: number
+        shifts_per_day?: number
+        minutes_per_shift?: number
+        efficiency_pct?: number
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/capacity/" + id, pruneEmpty(payload))
+          return { data: response.data.data as CapacityPoolRow }
+        })
+      },
+      invalidatesTags: ["Capacity"],
+    }),
+    /**
+     * Book an order onto a month.
+     *
+     * The standard minutes come from the style unless stated. A style that has
+     * never been measured is refused rather than guessed at: a plan built on a
+     * guessed figure is a plan built on nothing.
+     */
+    allocateCapacity: builder.mutation({
+      async queryFn(payload: {
+        capacity_id: number
+        allocated_qty: number
+        po_id?: number
+        booking_id?: number
+        sam_minutes?: number
+        planned_start_date?: string
+        planned_end_date?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/capacity/allocations", pruneEmpty(payload))
+          return { data: response.data.data as CapacityAllocationRow }
+        })
+      },
+      invalidatesTags: ["Capacity"],
+    }),
+    /** Releasing minutes is a status change: the month remembers the promise. */
+    setAllocationStatus: builder.mutation({
+      async queryFn(input: { id: number; status: string; reason?: string }) {
+        return request(async () => {
+          const response = await api.patch("/capacity/allocations/" + input.id, {
+            status: input.status,
+            ...(input.reason ? { reason: input.reason } : {}),
+          })
+
+          return { data: response.data.data as { id: number; status: string } }
+        })
+      },
+      invalidatesTags: ["Capacity"],
+    }),
+
+    // --------------------------------------------------------- the quality
+
+    getInspections: builder.query({
+      queryFn: async (filters?: {
+        stage?: InspectionStage
+        subjectType?: InspectionSubject
+        verdict?: Verdict
+        poId?: number
+        standingFailures?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/inspections", {
+            params: {
+              per_page: 200,
+              ...(filters?.stage ? { inspection_stage: filters.stage } : {}),
+              ...(filters?.subjectType ? { subject_type: filters.subjectType } : {}),
+              ...(filters?.verdict ? { verdict: filters.verdict } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.standingFailures ? { standing_failures: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as InspectionRow[] }
+        })
+      },
+      providesTags: ["Quality"],
+    }),
+    getInspection: builder.query({
+      queryFn: async (inspectionId: number) => {
+        return request(async () => {
+          const response = await api.get("/inspections/" + inspectionId)
+          return { data: response.data.data as InspectionDetail }
+        })
+      },
+      providesTags: ["Quality"],
+    }),
+    getQualityTotals: builder.query({
+      queryFn: async (filters?: { from?: string; to?: string }) => {
+        return request(async () => {
+          const response = await api.get("/inspections/summary", {
+            params: {
+              ...(filters?.from ? { from: filters.from } : {}),
+              ...(filters?.to ? { to: filters.to } : {}),
+            },
+          })
+
+          return { data: response.data.data as QualityTotals }
+        })
+      },
+      providesTags: ["Quality"],
+    }),
+    getDefectAnalysis: builder.query({
+      queryFn: async (filters?: { from?: string; to?: string }) => {
+        return request(async () => {
+          const response = await api.get("/inspections/defect-analysis", {
+            params: {
+              ...(filters?.from ? { from: filters.from } : {}),
+              ...(filters?.to ? { to: filters.to } : {}),
+            },
+          })
+
+          return { data: response.data.data as DefectAnalysisRow[] }
+        })
+      },
+      providesTags: ["Quality"],
+    }),
+    getQualityReference: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/inspections/reference")
+          return { data: response.data.data as QualityReference }
+        })
+      },
+      providesTags: ["Quality"],
+    }),
+    openInspection: builder.mutation({
+      async queryFn(payload: {
+        inspection_stage: InspectionStage
+        subject_type: InspectionSubject
+        lot_qty: number
+        inspected_qty: number
+        checkpoint_id?: number
+        po_id?: number
+        yarn_batch_id?: number
+        store_receipt_id?: number
+        progress_id?: number
+        shipment_id?: number
+        prod_stage_id?: number
+        machine_id?: number
+        passed_qty?: number
+        rejected_qty?: number
+        rework_qty?: number
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/inspections", pruneEmpty(payload))
+          return { data: response.data.data as InspectionDetail }
+        })
+      },
+      invalidatesTags: ["Quality"],
+    }),
+    /** Replaces the findings wholesale — a corrected count is a corrected sheet. */
+    recordInspectionDefects: builder.mutation({
+      async queryFn(input: { id: number; defects: InspectionDefectPayload[] }) {
+        return request(async () => {
+          const response = await api.put("/inspections/" + input.id + "/defects", {
+            defects: input.defects,
+          })
+
+          return { data: response.data.data as InspectionDetail }
+        })
+      },
+      invalidatesTags: ["Quality"],
+    }),
+    /**
+     * Settle it.
+     *
+     * Deliberately takes nothing but the id: the verdict is worked out by the
+     * database from the counts and the findings against the checkpoint's
+     * limits. There is no verdict for a screen to send.
+     */
+    decideInspection: builder.mutation({
+      async queryFn(inspectionId: number) {
+        return request(async () => {
+          const response = await api.post("/inspections/" + inspectionId + "/decide")
+          return { data: response.data.data as InspectionDetail }
+        })
+      },
+      invalidatesTags: ["Quality"],
+    }),
+    reinspect: builder.mutation({
+      async queryFn(input: {
+        id: number
+        inspected_qty: number
+        lot_qty?: number
+        passed_qty?: number
+        rejected_qty?: number
+        rework_qty?: number
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/inspections/" + id + "/reinspect", pruneEmpty(payload))
+          return { data: response.data.data as InspectionDetail }
+        })
+      },
+      invalidatesTags: ["Quality"],
+    }),
+    /** Ship against a failure — recorded as a concession, with who decided. */
+    concedeInspection: builder.mutation({
+      async queryFn(input: { id: number; reason: string }) {
+        return request(async () => {
+          const response = await api.post("/inspections/" + input.id + "/concede", {
+            reason: input.reason,
+          })
+
+          return { data: response.data.data as InspectionDetail }
+        })
+      },
+      invalidatesTags: ["Quality"],
+    }),
+
+    // --------------------------------------------------------- the floors
+
+    getProductionPlans: builder.query({
+      queryFn: async (filters?: { stage?: ProductionStage; poId?: number; status?: string }) => {
+        return request(async () => {
+          const response = await api.get("/production/plans", {
+            params: {
+              per_page: 200,
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+            },
+          })
+
+          return { data: response.data.data as ProductionPlanRow[] }
+        })
+      },
+      providesTags: ["Production"],
+    }),
+    createProductionPlan: builder.mutation({
+      async queryFn(payload: {
+        po_id: number
+        stage: ProductionStage
+        planned_qty: number
+        planned_start_date?: string
+        planned_end_date?: string
+        machine_allocation?: string
+        unit_id?: number
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/production/plans", pruneEmpty(payload))
+          return { data: response.data.data as ProductionPlanRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+    updateProductionPlan: builder.mutation({
+      async queryFn(input: {
+        id: number
+        planned_qty?: number
+        planned_start_date?: string
+        planned_end_date?: string
+        machine_allocation?: string
+        status?: string
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/production/plans/" + id, pruneEmpty(payload))
+          return { data: response.data.data as ProductionPlanRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+
+    getProductionProgress: builder.query({
+      queryFn: async (filters?: {
+        stage?: ProductionStage
+        poId?: number
+        planId?: number
+        from?: string
+        to?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/production/progress", {
+            params: {
+              per_page: 200,
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.planId ? { plan_id: filters.planId } : {}),
+              ...(filters?.from ? { from: filters.from } : {}),
+              ...(filters?.to ? { to: filters.to } : {}),
+            },
+          })
+
+          return { data: response.data.data as ProductionProgressRow[] }
+        })
+      },
+      providesTags: ["Production"],
+    }),
+    /**
+     * A shift's sheet.
+     *
+     * One shift is reported once — a second sheet for the same day and shift is
+     * two answers to what the floor made, and the server refuses it. Good pieces
+     * are worked out by the database from produced and rejected, so they are
+     * never sent.
+     */
+    recordProductionProgress: builder.mutation({
+      async queryFn(payload: {
+        po_id: number
+        stage: ProductionStage
+        production_date: string
+        shift?: string
+        produced_qty: number
+        rejected_qty?: number
+        rework_qty?: number
+        plan_id?: number
+        manpower_count?: number
+        machine_hours?: number
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/production/progress", pruneEmpty(payload))
+          return { data: response.data.data as ProductionProgressRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+    updateProductionProgress: builder.mutation({
+      async queryFn(input: {
+        id: number
+        produced_qty?: number
+        rejected_qty?: number
+        rework_qty?: number
+        manpower_count?: number
+        machine_hours?: number
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/production/progress/" + id, pruneEmpty(payload))
+          return { data: response.data.data as ProductionProgressRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+
+    getFloorRequisitions: builder.query({
+      queryFn: async (filters?: { stage?: ProductionStage; status?: string }) => {
+        return request(async () => {
+          const response = await api.get("/production/requisitions", {
+            params: {
+              per_page: 200,
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+            },
+          })
+
+          return { data: response.data.data as FloorRequisitionRow[] }
+        })
+      },
+      providesTags: ["Production"],
+    }),
+    createStoreRequisition: builder.mutation({
+      async queryFn(payload: {
+        po_id: number
+        stage: ProductionStage
+        required_by_date?: string
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/production/requisitions", pruneEmpty(payload))
+          return { data: response.data.data as FloorRequisitionRow }
+        })
+      },
+      invalidatesTags: ["Production"],
+    }),
+
+    /** What the store actually gave the floor. Read-only here; the store issues. */
+    getFloorIssues: builder.query({
+      queryFn: async (filters?: { stage?: ProductionStage; status?: string }) => {
+        return request(async () => {
+          const response = await api.get("/production/issues", {
+            params: {
+              per_page: 200,
+              ...(filters?.stage ? { stage: filters.stage } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+            },
+          })
+
+          return { data: response.data.data as FloorIssueRow[] }
+        })
+      },
+      providesTags: ["Production"],
+    }),
+
+    getExports: builder.query({
+      queryFn: async (filters?: { status?: string; outstandingOnly?: boolean; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/exports", {
+            params: {
+              per_page: 200,
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.outstandingOnly ? { outstanding_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as ExportRow[] }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    getExport: builder.query({
+      queryFn: async (exportId: number) => {
+        return request(async () => {
+          const response = await api.get("/exports/" + exportId)
+          return { data: response.data.data as ExportDetail }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    /** Shipments that have gone out with nobody documenting them. */
+    getUndocumentedShipments: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/exports/undocumented")
+          return { data: response.data.data as UndocumentedShipment[] }
+        })
+      },
+      providesTags: ["Commercial"],
+    }),
+    openExportFile: builder.mutation({
+      async queryFn(payload: {
+        shipment_id: number
+        export_lc_no?: string
+        export_invoice_no?: string
+        packing_list_no?: string
+        bl_awb_no?: string
+        coo_no?: string
+        gsp_no?: string
+        exp_form_no?: string
+        customs_ref?: string
+        currency_code?: string
+        bank_id?: number
+        remarks?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/exports", pruneEmpty(payload))
+          return { data: response.data.data as ExportDetail }
+        })
+      },
+      invalidatesTags: ["Commercial"],
+    }),
+    updateExportFile: builder.mutation({
+      async queryFn(input: { id: number } & Record<string, string | number | undefined>) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/exports/" + id, pruneEmpty(payload))
+          return { data: response.data.data as ExportDetail }
+        })
+      },
+      invalidatesTags: ["Commercial"],
+    }),
+    /**
+     * Move the file to its next step.
+     *
+     * Documents sent with the step are kept, so the packing list can be typed
+     * on the same screen that marks the set prepared.
+     */
+    advanceExportFile: builder.mutation({
+      async queryFn(input: {
+        id: number
+        status: ExportStatus
+        doc_submission_date?: string
+        negotiation_date?: string
+        realisation_date?: string
+        realised_amount?: number
+        currency_code?: string
+        bank_id?: number
+        export_invoice_no?: string
+        packing_list_no?: string
+        remarks?: string
+      }) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/exports/" + id + "/advance", pruneEmpty(payload))
+          return { data: response.data.data as ExportDetail }
+        })
+      },
+      invalidatesTags: ["Commercial"],
+    }),
+
+    // ------------------------------------------------------- what is needed
+
+    getRequirements: builder.query({
+      queryFn: async (filters?: {
+        sourcingStage?: BudgetStage
+        poId?: number
+        styleId?: number
+        materialId?: number
+        status?: string
+        outstandingOnly?: boolean
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/requirements", {
+            params: {
+              per_page: 200,
+              ...(filters?.sourcingStage ? { sourcing_stage: filters.sourcingStage } : {}),
+              ...(filters?.poId ? { po_id: filters.poId } : {}),
+              ...(filters?.styleId ? { style_id: filters.styleId } : {}),
+              ...(filters?.materialId ? { material_id: filters.materialId } : {}),
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.outstandingOnly ? { outstanding_only: 1 } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as RequirementRow[] }
+        })
+      },
+      providesTags: ["Requirement"],
+    }),
+    getRequirementTotals: builder.query({
+      queryFn: async (filters?: { sourcingStage?: BudgetStage }) => {
+        return request(async () => {
+          const response = await api.get("/requirements/summary", {
+            params: filters?.sourcingStage ? { sourcing_stage: filters.sourcingStage } : {},
+          })
+
+          return { data: response.data.data as RequirementTotals }
+        })
+      },
+      providesTags: ["Requirement"],
+    }),
+    getRequirement: builder.query({
+      queryFn: async (requirementId: number) => {
+        return request(async () => {
+          const response = await api.get("/requirements/" + requirementId)
+          return { data: response.data.data as RequirementDetail }
+        })
+      },
+      providesTags: ["Requirement"],
+    }),
+    /**
+     * The lots this requirement could be covered from.
+     *
+     * Read fresh rather than cached with the requirement: another order may
+     * have claimed the same lot since the page was opened, and a list of stock
+     * that is no longer there is worse than no list.
+     */
+    getRequirementStock: builder.query({
+      queryFn: async (requirementId: number) => {
+        return request(async () => {
+          const response = await api.get("/requirements/" + requirementId + "/stock")
+          return { data: response.data.data as RequirementStock }
+        })
+      },
+      providesTags: ["Requirement"],
+    }),
+    calculateRequirements: builder.mutation({
+      async queryFn(payload: {
+        sourcing_stage: BudgetStage
+        po_id?: number
+        sample_round_id?: number
+        required_by_date?: string
+      }) {
+        return request(async () => {
+          const response = await api.post("/requirements/calculate", pruneEmpty(payload))
+          return { data: response.data.data as RequirementRow[] }
+        })
+      },
+      invalidatesTags: ["Requirement"],
+    }),
+    /**
+     * Cover part of a requirement from stock.
+     *
+     * Claiming stock holds it against every other order, so this invalidates
+     * the requirement list as a whole rather than the one row: the lot that
+     * just disappeared was on somebody else's screen too.
+     */
+    allocateRequirementStock: builder.mutation({
+      async queryFn(input: {
+        id: number
+        allocations: Array<{ stock_item_id: number; quantity: number }>
+      }) {
+        return request(async () => {
+          const response = await api.post(
+            "/requirements/" + input.id + "/allocate-stock",
+            { allocations: input.allocations }
+          )
+
+          return { data: response.data.data as RequirementDetail }
+        })
+      },
+      invalidatesTags: ["Requirement"],
+    }),
+    markRequirementStockChecked: builder.mutation({
+      async queryFn(requirementId: number) {
+        return request(async () => {
+          const response = await api.post("/requirements/" + requirementId + "/stock-checked")
+          return { data: response.data.data as RequirementRow }
+        })
+      },
+      invalidatesTags: ["Requirement"],
+    }),
+    updateRequirement: builder.mutation({
+      async queryFn(input: {
+        id: number
+        required_by_date?: string | null
+        remarks?: string | null
+        status?: "Sourcing" | "Cancelled"
+      }) {
+        const { id, ...changes } = input
+
+        return request(async () => {
+          const response = await api.patch("/requirements/" + id, changes)
+          return { data: response.data.data as RequirementRow }
+        })
+      },
+      invalidatesTags: ["Requirement"],
+    }),
+
+    // ---------------------------------------------------- the invoice itself
+
+    getSupplierPis: builder.query({
+      queryFn: async (filters?: {
+        status?: string
+        supplierId?: number
+        buyerId?: number
+        styleId?: number
+        budgetId?: number
+        sourcingStage?: BudgetStage
+        search?: string
+      }) => {
+        return request(async () => {
+          const response = await api.get("/supplier-pis", {
+            params: {
+              per_page: 200,
+              ...(filters?.status ? { status: filters.status } : {}),
+              ...(filters?.supplierId ? { supplier_id: filters.supplierId } : {}),
+              ...(filters?.buyerId ? { buyer_id: filters.buyerId } : {}),
+              ...(filters?.styleId ? { style_id: filters.styleId } : {}),
+              ...(filters?.budgetId ? { budget_id: filters.budgetId } : {}),
+              ...(filters?.sourcingStage ? { sourcing_stage: filters.sourcingStage } : {}),
+              ...(filters?.search ? { search: filters.search } : {}),
+            },
+          })
+
+          return { data: response.data.data as SupplierPiRow[] }
+        })
+      },
+      providesTags: ["SupplierPi"],
+    }),
+    getSupplierPi: builder.query({
+      queryFn: async (piId: number) => {
+        return request(async () => {
+          const response = await api.get("/supplier-pis/" + piId)
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      providesTags: ["SupplierPi"],
+    }),
+    createSupplierPi: builder.mutation({
+      async queryFn(payload: SupplierPiPayload) {
+        return request(async () => {
+          const response = await api.post("/supplier-pis", pruneEmpty(payload))
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      invalidatesTags: ["SupplierPi"],
+    }),
+    updateSupplierPi: builder.mutation({
+      async queryFn(input: { id: number } & Partial<SupplierPiPayload>) {
+        const { id, ...changes } = input
+
+        return request(async () => {
+          const response = await api.patch("/supplier-pis/" + id, changes)
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      invalidatesTags: ["SupplierPi"],
+    }),
+    replaceSupplierPiLines: builder.mutation({
+      async queryFn(input: { id: number; lines: SupplierPiLinePayload[] }) {
+        return request(async () => {
+          const response = await api.put("/supplier-pis/" + input.id + "/lines", {
+            lines: input.lines,
+          })
+
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      invalidatesTags: ["SupplierPi"],
+    }),
+    /**
+     * Send it for a decision. From here the document is read-only, which is why
+     * the screen asks before doing it.
+     */
+    submitSupplierPi: builder.mutation({
+      async queryFn(piId: number) {
+        return request(async () => {
+          const response = await api.post("/supplier-pis/" + piId + "/submit")
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      invalidatesTags: ["SupplierPi", "Budget"],
+    }),
+    /**
+     * Raise the replacement for an invoice that was refused.
+     *
+     * The refused document is never edited — it is the record of the price that
+     * was turned down, and the replacement points back at it so the negotiation
+     * reads as one thread.
+     */
+    raiseReplacementPi: builder.mutation({
+      async queryFn(
+        input: { id: number } & Omit<SupplierPiPayload, "supplier_id" | "currency_code"> & {
+            currency_code?: string
+          }
+      ) {
+        const { id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post(
+            "/supplier-pis/" + id + "/replacement",
+            pruneEmpty(payload)
+          )
+
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      invalidatesTags: ["SupplierPi"],
+    }),
+    cancelSupplierPi: builder.mutation({
+      async queryFn(input: { id: number; reason?: string }) {
+        return request(async () => {
+          const response = await api.post("/supplier-pis/" + input.id + "/cancel", {
+            ...(input.reason ? { reason: input.reason } : {}),
+          })
+
+          return { data: response.data.data as SupplierPiDetail }
+        })
+      },
+      invalidatesTags: ["SupplierPi", "Budget"],
+    }),
   }),
 })
 
@@ -1698,6 +6908,190 @@ export async function openSampleAttachment(attachment: SampleAttachment) {
 }
 
 export const {
+  useGetBudgetsQuery,
+  useGetBudgetQuery,
+  useGetBudgetTotalsQuery,
+  useCreateBudgetMutation,
+  useReviseBudgetMutation,
+  useSetBudgetStatusMutation,
+  useGetFxRatesQuery,
+  useCreateFxRateMutation,
+  useGetPiApprovalQueueQuery,
+  useGetPiApprovalQuery,
+  useDecidePiMutation,
+  useGetPiDecisionsQuery,
+  useGetPreBookingsQuery,
+  useGetPreBookingQuery,
+  useGetPreBookingTotalsQuery,
+  useCreatePreBookingMutation,
+  useUpdatePreBookingMutation,
+  useLinkOrderToBookingMutation,
+  useUnlinkOrderFromBookingMutation,
+  useCancelPreBookingMutation,
+  useGetManagementDashboardQuery,
+  useGetPoTrackerQuery,
+  useGetOrderBookingSummaryQuery,
+  useGetMonthlyConfirmedQtyQuery,
+  useGetBookingVarianceQuery,
+  useGetProductionSummaryQuery,
+  useGetShipmentsQuery,
+  useGetShipmentQuery,
+  useGetShipmentSummaryQuery,
+  useCreateShipmentMutation,
+  useUpdateShipmentMutation,
+  useReplaceShipmentItemsMutation,
+  useMarkShipmentReadyMutation,
+  useReleaseShipmentMutation,
+  useGetMerchandiseSummaryQuery,
+  useGetStockLotsQuery,
+  useGetSourcingOrdersQuery,
+  useGetMasterBuyersQuery,
+  useCreateMasterBuyerMutation,
+  useUpdateMasterBuyerMutation,
+  useCreateBuyerBrandMutation,
+  useDeactivateMasterBuyerMutation,
+  useGetMasterSuppliersQuery,
+  useCreateMasterSupplierMutation,
+  useUpdateMasterSupplierMutation,
+  useDeactivateMasterSupplierMutation,
+  useGetMasterStylesQuery,
+  useCreateMasterStyleMutation,
+  useUpdateMasterStyleMutation,
+  useGetMasterMaterialsQuery,
+  useCreateMasterMaterialMutation,
+  useUpdateMasterMaterialMutation,
+  useGetDesignRequestsQuery,
+  useGetDesignRequestQuery,
+  useGetDesignQueueSummaryQuery,
+  useCreateDesignRequestMutation,
+  useReplaceDesignLinesMutation,
+  useSubmitDesignRequestMutation,
+  useApproveDesignRequestMutation,
+  useRejectDesignRequestMutation,
+  useReviseDesignRequestMutation,
+  useGetProductionStagesQuery,
+  useGetStockMovementsQuery,
+  useGetLotHistoryQuery,
+  useGetTransfersQuery,
+  useGetTransferSummaryQuery,
+  useCreateTransferMutation,
+  useReceiveTransferMutation,
+  useSettleTransferMutation,
+  useGetNotificationsQuery,
+  useGetNotificationCountQuery,
+  useMarkNotificationReadMutation,
+  useMarkAllNotificationsReadMutation,
+  useGetNotificationRulesQuery,
+  useUpdateNotificationRuleMutation,
+  useGetPoStructureQuery,
+  useGetPartiesQuery,
+  useCreatePartyMutation,
+  useReplacePoReferencesMutation,
+  useReplacePoPartiesMutation,
+  useReplacePoDistributionsMutation,
+  useReplacePoPackingMutation,
+  useReplaceLinePricesMutation,
+  useReplaceLineCodesMutation,
+  useGetStoreDashboardQuery,
+  useGetStoreOrdersQuery,
+  useUpdateStoreOrderMutation,
+  useGetStoreReceiptsQuery,
+  useCreateStoreReceiptMutation,
+  useInspectStoreLineMutation,
+  useGetStoreInspectionsQuery,
+  useGetStoreRequisitionsQuery,
+  useApproveStoreRequisitionMutation,
+  useGetStoreIssuesQuery,
+  useCreateStoreIssueMutation,
+  useGetStoreInventoryQuery,
+  useGetYarnDashboardQuery,
+  useGetYarnRequestsQuery,
+  useGetYarnRequestQuery,
+  useCreateYarnRequestMutation,
+  useRecordYarnAvailabilityMutation,
+  useCreateYarnQuotationMutation,
+  useSelectYarnQuotationMutation,
+  useGetYarnOrdersQuery,
+  useGetYarnOrderQuery,
+  useCreateYarnOrderMutation,
+  useUpdateYarnOrderMutation,
+  useGetYarnBatchesQuery,
+  useRecordYarnArrivalMutation,
+  useInspectYarnBatchMutation,
+  useGetSwatchCardsQuery,
+  useSubmitSwatchCardMutation,
+  useDecideSwatchCardMutation,
+  useGetYarnTestReportsQuery,
+  useCreateYarnTestReportMutation,
+  useGetYarnInventoryQuery,
+  useGetSupplierPerformanceQuery,
+  useGetIssuableLotsQuery,
+  useGetYarnIssuesQuery,
+  useCreateYarnIssueMutation,
+  useGetCapacityPoolsQuery,
+  useGetCapacityPoolQuery,
+  useGetCapacityTotalsQuery,
+  useGetMachinesQuery,
+  useGetStandardMinutesQuery,
+  useOpenCapacityMonthMutation,
+  useReviseCapacityMonthMutation,
+  useAllocateCapacityMutation,
+  useSetAllocationStatusMutation,
+  useGetInspectionsQuery,
+  useGetInspectionQuery,
+  useGetQualityTotalsQuery,
+  useGetDefectAnalysisQuery,
+  useGetQualityReferenceQuery,
+  useOpenInspectionMutation,
+  useRecordInspectionDefectsMutation,
+  useDecideInspectionMutation,
+  useReinspectMutation,
+  useConcedeInspectionMutation,
+  useGetProductionPlansQuery,
+  useCreateProductionPlanMutation,
+  useUpdateProductionPlanMutation,
+  useGetProductionProgressQuery,
+  useRecordProductionProgressMutation,
+  useUpdateProductionProgressMutation,
+  useGetFloorRequisitionsQuery,
+  useCreateStoreRequisitionMutation,
+  useGetFloorIssuesQuery,
+  useGetExportsQuery,
+  useGetExportQuery,
+  useGetUndocumentedShipmentsQuery,
+  useOpenExportFileMutation,
+  useUpdateExportFileMutation,
+  useAdvanceExportFileMutation,
+  useGetLettersOfCreditQuery,
+  useGetLetterOfCreditQuery,
+  useOpenLetterOfCreditMutation,
+  useLinkInvoiceToCreditMutation,
+  useAmendLetterOfCreditMutation,
+  useSetLetterOfCreditStatusMutation,
+  useGetPaymentsQuery,
+  useGetPaymentPipelineQuery,
+  usePlanPaymentMutation,
+  usePayInstalmentMutation,
+  useCancelPaymentMutation,
+  useGetGoodsReceiptsQuery,
+  useGetGoodsReceiptQuery,
+  useReceiveGoodsMutation,
+  useGetRequirementsQuery,
+  useGetRequirementQuery,
+  useGetRequirementTotalsQuery,
+  useGetRequirementStockQuery,
+  useCalculateRequirementsMutation,
+  useAllocateRequirementStockMutation,
+  useMarkRequirementStockCheckedMutation,
+  useUpdateRequirementMutation,
+  useGetSupplierPisQuery,
+  useGetSupplierPiQuery,
+  useCreateSupplierPiMutation,
+  useUpdateSupplierPiMutation,
+  useReplaceSupplierPiLinesMutation,
+  useSubmitSupplierPiMutation,
+  useRaiseReplacementPiMutation,
+  useCancelSupplierPiMutation,
   useAdvanceMerchandiseOrderMutation,
   useDeleteSampleAttachmentMutation,
   useUploadSampleAttachmentMutation,
@@ -1752,14 +7146,8 @@ export const {
   useChangeOwnPasswordMutation,
   useGetMeQuery,
   useGetExecutiveDashboardQuery,
-  useGetFinishingModuleQuery,
-  useGetKnittingModuleQuery,
-  useGetLinkingModuleQuery,
   useGetMerchandiseOrdersQuery,
   useGetPurchaseOrderByIdQuery,
-  useGetReportsModuleQuery,
-  useGetStoreModuleQuery,
-  useGetYarnModuleQuery,
   useLoginMutation,
   useResetPasswordMutation,
 } = linkinApi

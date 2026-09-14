@@ -37,4 +37,25 @@ class StoreIssue extends BaseModel
     {
         return $this->hasMany(StoreIssueLine::class, 'issue_id', 'issue_id');
     }
+
+    /** The order the materials went against, read by its number on the floor. */
+    public function order()
+    {
+        return $this->belongsTo(PurchaseOrder::class, 'po_id', 'po_id');
+    }
+
+    public function requisition()
+    {
+        return $this->belongsTo(StoreRequisition::class, 'requisition_id', 'requisition_id');
+    }
+
+    public function toLocation()
+    {
+        return $this->belongsTo(StockLocation::class, 'to_location_id', 'location_id');
+    }
+
+    public function issuedBy()
+    {
+        return $this->belongsTo(User::class, 'issued_by', 'user_id');
+    }
 }

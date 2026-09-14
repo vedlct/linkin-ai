@@ -5,41 +5,27 @@ import { Button } from "@/components/ui/button"
 import { PageHeader } from "@/components/shared/page-header"
 import { MetricCard } from "@/components/shared/metric-card"
 import { useAuth } from "@/hooks/use-auth"
-import { useAppSelector } from "@/store/hooks"
-import {
-  selectSubmissionCountForRole,
-  selectTodaySubmissionCountForRole,
-} from "@/store/selectors/dashboard-metrics"
-
 export function UserProfilePage() {
   const { navigation, roleLabel, user } = useAuth()
-  const userRole = user?.role ?? "super_admin"
-  const totalEntries = useAppSelector((state) =>
-    selectSubmissionCountForRole(state, userRole)
-  )
-  const todayEntries = useAppSelector((state) =>
-    selectTodaySubmissionCountForRole(state, userRole)
-  )
 
   if (!user) {
     return null
   }
 
+  // Two cards here used to count the forms this person had typed into their
+  // own browser — for screens no route reached, so the number was always the
+  // same one. What is left is true: the modules their role opens, and the
+  // companies they can act in.
   const profileMetrics = [
     {
-      label: "Saved Entries",
-      value: String(totalEntries).padStart(2, "0"),
-      tone: "default" as const,
-    },
-    {
-      label: "Accessible Modules",
+      label: "Modules you can open",
       value: String(navigation.length).padStart(2, "0"),
       tone: "success" as const,
     },
     {
-      label: "Updated Today",
-      value: String(todayEntries).padStart(2, "0"),
-      tone: "success" as const,
+      label: "Companies you act in",
+      value: String(user.companies?.length ?? 1).padStart(2, "0"),
+      tone: "default" as const,
     },
   ]
 

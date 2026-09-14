@@ -52,6 +52,15 @@ export type User = {
   department: string
   avatar: string
   permissions: AppModuleKey[]
+  /**
+   * The modules this person may change, not merely open.
+   *
+   * A subset of permissions. Read-without-write is a real grant the client
+   * uses — management sees the floors' figures and does not move stock, and a
+   * merchandiser sees production without recording a hand-over — so a screen
+   * that offers the button anyway is offering something the server will refuse.
+   */
+  writable: AppModuleKey[]
   /** The companies this person may act in, and which one they are in now. */
   companies: Company[]
   actingCompanyId: number | null

@@ -298,6 +298,10 @@ class ProductionController extends Controller
         ]);
 
         $page = StoreRequisition::query()
+            // The order number, because that is what a floor reads its own
+            // requisitions by — not the id the store keeps them under.
+            ->with(['order:po_id,po_number', 'requestedBy:user_id,full_name'])
+            ->withCount('lines')
             ->when($filters['stage'] ?? null, fn ($q, $v) => $q->where('requesting_stage', $v))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->orderByDesc('requisition_id')
@@ -309,6 +313,9 @@ class ProductionController extends Controller
                 'requisition_id' => $r->requisition_id,
                 'requisition_no' => $r->requisition_no,
                 'po_id' => $r->po_id,
+                'po_number' => $r->order?->po_number,
+                'requested_by' => $r->requestedBy?->full_name,
+                'line_count' => $r->lines_count,
                 'stage' => $r->requesting_stage,
                 'required_by_date' => optional($r->required_by_date)->toDateString() ?? $r->required_by_date,
                 'status' => $r->status,
@@ -360,6 +367,8 @@ class ProductionController extends Controller
         ]);
 
         $page = StoreIssue::query()
+            ->with(['order:po_id,po_number', 'requisition:requisition_id,requisition_no'])
+            ->withCount('lines')
             ->when($filters['stage'] ?? null, fn ($q, $v) => $q->where('to_stage', $v))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->orderByDesc('issue_id')
@@ -371,7 +380,10 @@ class ProductionController extends Controller
                 'issue_id' => $i->issue_id,
                 'issue_no' => $i->issue_no,
                 'requisition_id' => $i->requisition_id,
+                'requisition_no' => $i->requisition?->requisition_no,
                 'po_id' => $i->po_id,
+                'po_number' => $i->order?->po_number,
+                'line_count' => $i->lines_count,
                 'stage' => $i->to_stage,
                 'issue_date' => optional($i->issue_date)->toDateString() ?? $i->issue_date,
                 'received_by_name' => $i->received_by_name,

@@ -28,6 +28,31 @@ export type PurchaseOrderWorkflowHistoryEntry = {
   changedBy: string
 }
 
+/**
+ * What an order's materials are doing, as the departments that own them see it.
+ *
+ * Present only when the order was asked for with them — see the PO list. An
+ * absent block means nobody asked, which the table draws as an empty cell
+ * rather than as a zero.
+ */
+export type OrderMaterialSide = {
+  supplier: string | null
+  eta: string | null
+  /** Yarn only: bought and on its way is not the same as not bought. */
+  orderStatus?: string | null
+  inspectionStatus: string | null
+  inspectionDate: string | null
+  receivedQty: number
+  issuedQty: number
+  /** The ledger's own running balance, not a subtraction done here. */
+  stockBalance: number
+}
+
+export type OrderMaterials = {
+  yarn: OrderMaterialSide
+  accessories: OrderMaterialSide
+}
+
 export type PurchaseOrderCanonicalFields = {
   /**
    * The buyer's own fields — the ones with no column of their own.
@@ -45,6 +70,8 @@ export type PurchaseOrderCanonicalFields = {
   status: POStatus
   supplier: string
   createdAt: string
+  /** Who raised the order, which in this building is who answers for it. */
+  merchandiser?: string
   deliveryDate: string
   styleName?: string
   styleNo?: string
@@ -68,6 +95,8 @@ export type PurchaseOrderCanonicalFields = {
   requiredYarnQty?: number
   consumptionRequestedAt?: string
   workflowHistory?: PurchaseOrderWorkflowHistoryEntry[]
+  /** Only on orders fetched with them. See OrderMaterials. */
+  materials?: OrderMaterials
 }
 
 export type PurchaseOrder = PurchaseOrderCanonicalFields

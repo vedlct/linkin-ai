@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\DomainRuleException;
 use App\Models\User;
+use App\Models\PasswordResetToken;
 use App\Models\UserSession;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -18,6 +19,9 @@ use Illuminate\Support\Str;
  */
 class AuthService
 {
+    /** How long a reset link is good for. */
+    private const RESET_WINDOW_MINUTES = 60;
+
     /** Sessions last this long before the caller must sign in again. */
     private const ACCESS_TTL_HOURS = 12;
 
@@ -205,6 +209,126 @@ class AuthService
                 ->when($keep, fn ($q) => $q->where('session_id', '!=', $keep->getKey()))
                 ->update(['revoked_at' => now()]);
         });
+    }
+
+    /**
+     * Ask for a way back in.
+     *
+     * Answers the same whether or not the address belongs to anybody. Telling a
+     * stranger "no such account" turns this form into a way of finding out who
+     * works here, and the people it would help are the ones who already know
+     * their own address.
+     *
+     * Only the hash of the token is stored, so the table is useless to anyone
+     * who reads it: the link in the message is the only copy of the token that
+     * ever exists. Asking again invalidates the earlier link — two live links
+     * to one account is one more than anybody needs.
+     *
+     * Returns the token when there is one, for the caller to put in the
+     * message. Nothing else may look at it.
+     */
+    public function beginPasswordReset(string $email, ?string $ip): ?array
+    {
+        $user = User::query()
+            ->where('email', $email)
+            ->whereNull('deleted_at')
+            ->first();
+
+        // A suspended or closed account does not get a way back in by email.
+        // Whoever suspended it is the one who decides.
+        if ($user === null || $user->status !== 'active') {
+            return null;
+        }
+
+        $token = Str::random(64);
+
+        DB::transaction(function () use ($user, $token, $ip) {
+            PasswordResetToken::query()
+                ->where('user_id', $user->getKey())
+                ->whereNull('used_at')
+                ->where('expires_at', '>', now())
+                ->update(['used_at' => now()]);
+
+            PasswordResetToken::query()->create([
+                'user_id' => $user->getKey(),
+                'token_hash' => hash('sha256', $token),
+                'expires_at' => now()->addMinutes(self::RESET_WINDOW_MINUTES),
+                'requested_ip' => $ip,
+            ]);
+        });
+
+        return ['user' => $user, 'token' => $token];
+    }
+
+    /**
+     * Come back in with the token from the message.
+     *
+     * The token is single use and short-lived, and using it signs out every
+     * session the account had. Somebody asking for this is often asking because
+     * they think another person has been in the account, and leaving those
+     * sessions alive would answer the wrong half of the problem.
+     */
+    public function completePasswordReset(string $token, string $replacement): User
+    {
+        $record = PasswordResetToken::query()
+            ->where('token_hash', hash('sha256', $token))
+            ->first();
+
+        // One refusal for every way of being wrong. Saying which — unknown,
+        // expired, already used — tells somebody holding a guessed token how
+        // close they are.
+        if (
+            $record === null
+            || $record->used_at !== null
+            || $record->expires_at->isPast()
+        ) {
+            throw new DomainRuleException(
+                'That link is no longer valid. Ask for a new one.',
+                'invalid_reset_token',
+                422
+            );
+        }
+
+        $user = User::query()->whereNull('deleted_at')->find($record->user_id);
+
+        if ($user === null || $user->status !== 'active') {
+            throw new DomainRuleException(
+                'That link is no longer valid. Ask for a new one.',
+                'invalid_reset_token',
+                422
+            );
+        }
+
+        if (Hash::check($replacement, $user->password_hash)) {
+            throw new DomainRuleException(
+                'Choose a password you have not been using.',
+                'password_unchanged',
+                422
+            );
+        }
+
+        DB::transaction(function () use ($user, $record, $replacement) {
+            $user->forceFill([
+                'password_hash' => Hash::make($replacement),
+                'password_changed_at' => now(),
+                // They chose this one themselves, so there is nothing to be
+                // held on the change-password screen for.
+                'must_change_password' => false,
+                // Proving they hold the mailbox clears the lock five wrong
+                // passwords put on the account.
+                'failed_login_count' => 0,
+            ])->save();
+
+            $record->forceFill(['used_at' => now()])->save();
+
+            // Every session, including any the person asking did not start.
+            UserSession::query()
+                ->where('user_id', $user->getKey())
+                ->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+        });
+
+        return $user->refresh();
     }
 
     /**

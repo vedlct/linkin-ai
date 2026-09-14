@@ -40,4 +40,18 @@ class StoreRequisition extends BaseModel
     {
         return $this->hasMany(StoreRequisitionLine::class, 'requisition_id', 'requisition_id');
     }
+
+    /**
+     * The order the materials are for. A floor reads its requisitions by order
+     * number, not by the id the store keeps them under.
+     */
+    public function order()
+    {
+        return $this->belongsTo(PurchaseOrder::class, 'po_id', 'po_id');
+    }
+
+    public function requestedBy()
+    {
+        return $this->belongsTo(User::class, 'requested_by', 'user_id');
+    }
 }

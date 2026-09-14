@@ -207,6 +207,146 @@ class PurchaseOrderTest extends TestCase
         $this->assertContains($order['po_number'], array_column($found, 'po_number'));
     }
 
+    // ------------------------------------ the merchandiser's own dashboard
+    //
+    // The screen used to count the orders Redux happened to be holding. That is
+    // the page it was handed, not the book, and the numbers it printed were
+    // whatever had been fetched.
+
+    public function test_the_summary_counts_the_whole_book_not_one_page(): void
+    {
+        $before = $this->summary()['open_orders'];
+
+        $this->createOrder();
+        $this->createOrder();
+
+        $this->assertSame(
+            $before + 2,
+            $this->summary()['open_orders'],
+            'The count is the database\'s, so it does not change with the page size.'
+        );
+    }
+
+    public function test_a_completed_order_is_not_an_open_one(): void
+    {
+        $order = $this->createOrder();
+        $before = $this->summary()['open_orders'];
+
+        // Set rather than advanced. Walking the workflow to the end needs four
+        // different roles — a merchandiser is refused DESIGN_COMPLETED, which
+        // is Design's move and is tested where it belongs. What is under test
+        // here is that the summary reads is_terminal at all.
+        DB::table('purchase_orders')->where('po_id', $order['po_id'])->update([
+            'status_id' => DB::table('po_statuses')->where('status_code', 'COMPLETED')->value('status_id'),
+        ]);
+
+        $this->assertSame(
+            $before - 1,
+            $this->summary()['open_orders'],
+            'An order that has finished is not still on somebody\'s desk.'
+        );
+    }
+
+    public function test_the_pipeline_says_who_is_holding_the_order(): void
+    {
+        $order = $this->createOrder();
+        $this->advance($order['po_id'], 'CREATED');
+        $this->advance($order['po_id'], 'SENT_TO_DESIGN');
+
+        $design = collect($this->summary()['pipeline'])->firstWhere('stage', 'Design');
+
+        $this->assertNotNull($design, 'An order sitting in Design belongs in the Design row.');
+        $this->assertSame('design', $design['owner_key']);
+        $this->assertTrue(
+            $design['waiting_on_somebody_else'],
+            'Merchandising raised it, but it is not merchandising\'s move — that is the '
+            .'whole point of the row.'
+        );
+    }
+
+    public function test_an_order_whose_date_has_passed_is_counted_as_late(): void
+    {
+        $before = $this->summary()['past_their_date'];
+
+        $order = $this->createOrder();
+        DB::table('purchase_orders')
+            ->where('po_id', $order['po_id'])
+            ->update(['ccd' => now()->subWeek()->toDateString()]);
+
+        $this->assertSame($before + 1, $this->summary()['past_their_date']);
+    }
+
+    public function test_an_order_with_no_ccd_is_judged_by_its_delivery_date(): void
+    {
+        $before = $this->summary()['past_their_date'];
+
+        $order = $this->createOrder();
+        // The order date moves with it: chk_po_dates will not have a delivery
+        // date falling before the order was placed, and an order whose delivery
+        // has passed was placed earlier still.
+        DB::table('purchase_orders')->where('po_id', $order['po_id'])->update([
+            'ccd' => null,
+            'order_date' => now()->subMonths(3)->toDateString(),
+            'delivery_date' => now()->subWeek()->toDateString(),
+        ]);
+
+        $this->assertSame(
+            $before + 1,
+            $this->summary()['past_their_date'],
+            'An order should not escape the late count for want of a CCD.'
+        );
+    }
+
+    public function test_the_month_list_carries_only_orders_due_this_month(): void
+    {
+        $order = $this->createOrder([
+            'delivery_date' => now()->addYear()->toDateString(),
+        ]);
+        DB::table('purchase_orders')
+            ->where('po_id', $order['po_id'])
+            ->update(['ccd' => now()->addYear()->toDateString()]);
+
+        $numbers = collect($this->summary()['due_this_month_orders'])->pluck('po_number');
+
+        $this->assertNotContains(
+            $order['po_number'],
+            $numbers,
+            'The old screen padded a short list with unrelated orders. A heading that says '
+            .'"due this month" over an order due next year is worse than an empty table.'
+        );
+    }
+
+    public function test_a_company_only_sees_its_own_orders_in_the_summary(): void
+    {
+        $mine = $this->summary()['open_orders'];
+
+        ['token' => $other] = $this->signIn('merch@linkin.ai', companyId: 2);
+        $theirs = $this->getJson('/api/v1/orders/summary', $this->as($other))
+            ->assertOk()->json('data.open_orders');
+
+        $everything = DB::table('purchase_orders')
+            ->join('po_statuses as st', 'st.status_id', '=', 'purchase_orders.status_id')
+            ->whereNull('purchase_orders.deleted_at')
+            ->where('st.is_terminal', 0)
+            ->count();
+
+        $this->assertSame(
+            $everything,
+            $mine + $theirs,
+            'Two companies, each counting only its own. The aggregate is joined and could '
+            .'have lost the scope to an alias.'
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function summary(): array
+    {
+        return $this->getJson('/api/v1/orders/summary', $this->as($this->token))
+            ->assertOk()->json('data');
+    }
+
     private function advance(int $orderId, string $toStatus, ?string $remarks = null): void
     {
         $this->postJson("/api/v1/orders/{$orderId}/advance", array_filter([

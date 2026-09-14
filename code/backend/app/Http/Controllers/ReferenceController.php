@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Bank;
 use App\Models\Buyer;
 use App\Models\BuyerBrand;
 use App\Models\Colour;
 use App\Models\Company;
+use App\Models\CompanyBankAccount;
 use App\Models\Gauge;
 use App\Models\Material;
 use App\Models\PoStatus;
@@ -15,6 +17,7 @@ use App\Models\SampleType;
 use App\Models\Season;
 use App\Models\Size;
 use App\Models\SizeScale;
+use App\Models\StockLocation;
 use App\Models\Style;
 use App\Models\Supplier;
 use App\Models\UnitOfMeasure;
@@ -154,6 +157,43 @@ class ReferenceController extends Controller
 
             'material_types' => fn () => RawMaterialType::query()->where('is_active', 1)->orderBy('sort_order')
                 ->get(['type_id as id', 'type_code as code', 'type_name as name', 'material_category as category']),
+
+            // Banks are shared: the same bank serves both companies, and two
+            // records for it would mean two versions of one SWIFT code.
+            'banks' => fn () => Bank::query()->where('is_active', 1)->orderBy('bank_name')
+                ->get(['bank_id as id', 'bank_code as code', 'bank_name as name', 'branch_name', 'swift_code']),
+
+            // The accounts are not shared — they are whose money it is — so
+            // this set is company scoped by the model.
+            'bank_accounts' => fn () => CompanyBankAccount::query()
+                ->with('bank:bank_id,bank_name')
+                ->where('is_active', 1)
+                ->get(['account_id', 'bank_id', 'account_no', 'account_name', 'currency_code', 'is_default', 'company_id'])
+                ->map(fn ($account) => [
+                    'id' => $account->account_id,
+                    'code' => $account->account_no,
+                    'name' => trim(($account->bank?->bank_name ?? '').' · '.$account->account_no, ' ·'),
+                    'currency' => $account->currency_code,
+                    'is_default' => (bool) $account->is_default,
+                ]),
+
+            // Where goods can be booked in. Company scoped, and narrowed to the
+            // stores — a delivery does not arrive on the knitting floor.
+            'stock_locations' => fn () => StockLocation::query()
+                ->where('is_active', 1)
+                ->whereIn('location_type', ['yarn_store', 'accessories_store', 'quarantine'])
+                ->orderBy('location_name')
+                ->get(['location_id as id', 'location_code as code', 'location_name as name', 'location_type as type']),
+
+            // Where goods can be booked out to. The other half of the same
+            // list, and deliberately a separate set: an issue note going to
+            // "Yarn Store — Main" is yarn that never left the store, and a
+            // delivery booked onto the knitting floor is stock nobody counted.
+            'floor_locations' => fn () => StockLocation::query()
+                ->where('is_active', 1)
+                ->whereIn('location_type', ['knitting_floor', 'linking_floor', 'finishing_floor'])
+                ->orderBy('location_name')
+                ->get(['location_id as id', 'location_code as code', 'location_name as name', 'location_type as type']),
 
             // The operating businesses somebody can be given. Not company
             // scoped: administration is where a person is put into both, so

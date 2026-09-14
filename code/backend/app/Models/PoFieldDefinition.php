@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Collection;
+
 /**
  * One thing a purchase order can say.
  *
@@ -43,7 +45,7 @@ class PoFieldDefinition extends BaseModel
      * Ordered as the form reads, so a caller can group by section and print
      * them without sorting again.
      *
-     * @return \Illuminate\Database\Eloquent\Collection<int, self>
+     * @return Collection<int, self>
      */
     public static function formFor(?int $buyerId = null)
     {

@@ -25,6 +25,17 @@ class Style extends BaseModel
         return $this->belongsTo(Buyer::class, 'buyer_id', 'buyer_id');
     }
 
+    public function season()
+    {
+        return $this->belongsTo(Season::class, 'season_id', 'season_id');
+    }
+
+    /** What would be orphaned if this record were ever deleted. */
+    public function orders()
+    {
+        return $this->hasMany(PurchaseOrder::class, 'style_id', 'style_id');
+    }
+
     public function gauge()
     {
         return $this->belongsTo(Gauge::class, 'gauge_id', 'gauge_id');

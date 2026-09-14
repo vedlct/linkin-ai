@@ -3,25 +3,27 @@ import { configureStore } from "@reduxjs/toolkit"
 import authReducer from "@/features/auth/auth-slice"
 import { baseApi } from "@/services/base-api"
 import formSubmissionsReducer from "@/store/slices/form-submissions-slice"
-import knittingReducer from "@/store/slices/knitting-slice"
-import merchandiseReducer from "@/store/slices/merchandise-slice"
-import monthlyConfirmedReducer from "@/store/slices/monthly-confirmed-slice"
-import notificationReducer from "@/store/slices/notification-slice"
-import storeServiceReducer from "@/store/slices/store-service-slice"
 import uiReducer from "@/store/slices/ui-slice"
-import yarnCheckReducer from "@/store/slices/yarn-check-slice"
 
+/**
+ * What the browser holds on its own.
+ *
+ * Three slices used to live here — a copy of the order book, a copy of the yarn
+ * module's records, and a copy of the store's. Screens read from those copies
+ * rather than from the server, so two people looking at the same order could
+ * see different figures and neither matched what the owning department saw.
+ * Every one of those screens now reads the database through RTK Query, and the
+ * copies are gone.
+ *
+ * What is left is what genuinely belongs to this browser: who is signed in, how
+ * the interface is arranged, and the handful of part-written sheets where
+ * losing one on a refresh is the only harm.
+ */
 export const store = configureStore({
   reducer: {
     auth: authReducer,
     formSubmissions: formSubmissionsReducer,
-    knitting: knittingReducer,
-    merchandise: merchandiseReducer,
-    monthlyConfirmed: monthlyConfirmedReducer,
-    notifications: notificationReducer,
-    storeService: storeServiceReducer,
     ui: uiReducer,
-    yarnCheck: yarnCheckReducer,
     [baseApi.reducerPath]: baseApi.reducer,
   },
   middleware: (getDefaultMiddleware) =>

@@ -21,7 +21,7 @@ final class StoredProcedure
     /**
      * Procedures that open and commit their own transaction.
      *
-     * Fourteen of the eighteen do. MySQL does not nest transactions, so
+     * Sixteen of the twenty do. MySQL does not nest transactions, so
      * calling one of these from inside DB::transaction() commits the outer
      * transaction early and the framework then fails with "There is no active
      * transaction" — a confusing error a long way from its cause.
@@ -36,6 +36,7 @@ final class StoredProcedure
         'sp_confirm_bulk_order',
         'sp_confirm_staged_po',
         'sp_hand_over_sample',
+        'sp_inspect_store_line',
         'sp_issue_stock_to_floor',
         'sp_open_sample_round',
         'sp_post_stock_movement',
@@ -82,8 +83,8 @@ final class StoredProcedure
     /**
      * Call a procedure and read back its OUT parameters.
      *
-     * @param  array<int, mixed>  $in   values for the IN parameters, in order
-     * @param  array<int, string>  $out names for the OUT parameters, in order
+     * @param  array<int, mixed>  $in  values for the IN parameters, in order
+     * @param  array<int, string>  $out  names for the OUT parameters, in order
      * @return array<string, mixed> the OUT values, keyed by the given names
      */
     public static function callReturning(string $name, array $in, array $out): array

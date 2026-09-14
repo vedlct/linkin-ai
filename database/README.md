@@ -68,6 +68,23 @@ database/
 | `036` | Buyer brands, and a second designer — the board's brand becomes a record rather than a spelling |
 | `037` | The sample development cycle — phases, custody and handovers, and the buyer's verdict on style, size and colour |
 | `038` | Demonstration data for the cycle |
+| `039` | PO reading by OCR — buyer templates, source files, the common form and its per-buyer fields |
+| `040`–`041` | Status history for a sample round, and dated demonstration journeys through it |
+| `042` | Design as its own sample phase, before anything is knitted |
+| `043` | Administering people — lockouts, temporary passwords, session revocation, and the module grid |
+| `044` | Permission down to the menu item — `screens` and `role_screens` |
+| `045` | More of the words buyers use for a quantity, for the PO reader |
+| `046` | The production floors as a module — knitting, linking and finishing on the menu |
+| `047` | The money modules on the menu — budget, sourcing and commercial screens |
+| `048` | Fix: a payment was counted twice when deciding whether its credit was fully drawn |
+| `049` | Fix: a requirement's ordered quantity never followed its invoice's status |
+| `050` | The inspection register on the menu — quality screens |
+| `051` | Fix: an overbooked month could not be saved at all — free_minutes was computed unsigned |
+| `052` | The planning board on the menu — capacity screen |
+| `053` | Fix: three report views added BWSL and DISL into one row — a wrong figure, not a leak |
+| `054` | Fix: an issue never said which requisition line it answered, so no requisition ever closed |
+| `055` | Accepting accessories without moving them — sp_inspect_store_line |
+| `056` | Fix: six of the seven alert links pointed at routes the application does not have |
 
 ## Installing
 
@@ -80,6 +97,17 @@ mysql -u root -p < database/dist/linkin_ai_erp_production.sql
 
 # after editing any migration
 python database/build.py
+```
+
+`build.py` needs Python 3. Where only Python 2 is installed, the same bundle is
+a concatenation of the migrations in numbered order with the database name
+rewritten — which is all the script does for the test target:
+
+```bash
+cd database/migrations
+for f in $(ls *.sql | sort); do
+    sed 's/`linkin_ai_erp`/`linkin_ai_erp_test`/g' "$f"
+done > ../dist/linkin_ai_erp_test.sql
 ```
 
 For phpMyAdmin, HeidiSQL or Adminer, open the same file and run it whole. Each installer creates

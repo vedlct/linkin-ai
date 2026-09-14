@@ -1,4 +1,8 @@
-import type { POStatus, PurchaseOrder } from "@/types/modules"
+import type {
+  OrderMaterialSide,
+  POStatus,
+  PurchaseOrder,
+} from "@/types/modules"
 
 /**
  * Mapping between the API's shape and the shape this interface already speaks.
@@ -49,6 +53,7 @@ export type ApiPurchaseOrder = {
   delivery_date: string | null
   ccd: string | null
   item_name_code: string | null
+  merchandiser?: string | null
   pp_status: string | null
   shipment_sample: string | null
 
@@ -76,6 +81,12 @@ export type ApiPurchaseOrder = {
     changed_by: string | null
     remarks: string | null
   }>
+
+  // Only when the list was asked for with_materials.
+  materials?: {
+    yarn: ApiMaterialSide
+    accessories: ApiMaterialSide
+  }
 }
 
 /** MySQL returns DECIMAL as a string; every screen here wants a number. */
@@ -87,6 +98,30 @@ function num(value: string | number | null | undefined): number {
 
 function text(value: string | null | undefined): string {
   return value ?? ""
+}
+
+type ApiMaterialSide = {
+  supplier: string | null
+  eta: string | null
+  order_status?: string | null
+  inspection_status: string | null
+  inspection_date: string | null
+  received_qty: number
+  issued_qty: number
+  stock_balance: number
+}
+
+function toMaterialSide(side: ApiMaterialSide): OrderMaterialSide {
+  return {
+    supplier: side.supplier,
+    eta: side.eta,
+    orderStatus: side.order_status ?? null,
+    inspectionStatus: side.inspection_status,
+    inspectionDate: side.inspection_date,
+    receivedQty: num(side.received_qty),
+    issuedQty: num(side.issued_qty),
+    stockBalance: num(side.stock_balance),
+  }
 }
 
 export function toPurchaseOrder(row: ApiPurchaseOrder): PurchaseOrder {
@@ -111,6 +146,7 @@ export function toPurchaseOrder(row: ApiPurchaseOrder): PurchaseOrder {
     status: (row.status.label ?? "Draft") as POStatus,
     supplier: "",
     createdAt: text(row.order_date),
+    merchandiser: text(row.merchandiser),
     deliveryDate: text(row.delivery_date),
     ccd: text(row.ccd),
     quality: text(row.quality),
@@ -132,6 +168,16 @@ export function toPurchaseOrder(row: ApiPurchaseOrder): PurchaseOrder {
       changedAt: text(entry.changed_at),
       changedBy: text(entry.changed_by),
     })),
+    // Left undefined when the order was fetched without them, so the table can
+    // tell "nobody asked" apart from "nothing has arrived".
+    ...(row.materials
+      ? {
+          materials: {
+            yarn: toMaterialSide(row.materials.yarn),
+            accessories: toMaterialSide(row.materials.accessories),
+          },
+        }
+      : {}),
   }
 }
 

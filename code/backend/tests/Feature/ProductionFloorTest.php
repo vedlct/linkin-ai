@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -33,6 +34,38 @@ class ProductionFloorTest extends TestCase
         $this->assertNotNull($id, 'The fixtures should carry at least one order.');
 
         return (int) $id;
+    }
+
+    /**
+     * A day this order has no sheet for on this floor.
+     *
+     * One shift is reported once — that is the rule two of the tests below are
+     * about — and the order they run against is a fixture rather than one they
+     * raise. A fixed date would therefore pass on a freshly installed database
+     * and fail on the next run against the same one, which reads as a broken
+     * test rather than as a suite that needs resetting.
+     */
+    private function anUnreportedDay(int $poId, string $stage, string $shift): string
+    {
+        // The sheet holds the stage by id; the API takes it by name, which is
+        // the name this helper is given.
+        $stageId = DB::table('production_stages')->where('stage_code', $stage)->value('prod_stage_id');
+
+        $taken = DB::table('production_progress')
+            ->where('po_id', $poId)
+            ->where('prod_stage_id', $stageId)
+            ->where('shift', $shift)
+            ->pluck('production_date')
+            ->map(fn ($date) => substr((string) $date, 0, 10))
+            ->all();
+
+        $day = CarbonImmutable::parse('2026-10-01');
+
+        while (in_array($day->toDateString(), $taken, true)) {
+            $day = $day->addDay();
+        }
+
+        return $day->toDateString();
     }
 
     /**
@@ -190,10 +223,12 @@ class ProductionFloorTest extends TestCase
 
     public function test_good_pieces_are_what_the_database_says_they_are(): void
     {
+        $po = $this->anOrder();
+
         $progress = $this->postJson('/api/v1/production/progress', [
-            'po_id' => $this->anOrder(),
+            'po_id' => $po,
             'stage' => 'Finishing',
-            'production_date' => '2026-10-13',
+            'production_date' => $this->anUnreportedDay($po, 'Finishing', 'B'),
             'shift' => 'B',
             'produced_qty' => 500,
             'rejected_qty' => 20,
@@ -213,7 +248,7 @@ class ProductionFloorTest extends TestCase
         $entry = [
             'po_id' => $po,
             'stage' => 'Packing',
-            'production_date' => '2026-10-20',
+            'production_date' => $this->anUnreportedDay($po, 'Packing', 'A'),
             'shift' => 'A',
             'produced_qty' => 400,
         ];

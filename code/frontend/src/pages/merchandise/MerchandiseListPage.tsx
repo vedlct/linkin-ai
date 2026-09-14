@@ -1,4 +1,4 @@
-import { ClipboardList, Factory, FileUp, PackageCheck, Pencil, Trash2 } from "lucide-react"
+import { ClipboardList, Factory, FileUp, Globe2, PackageCheck, Pencil, Trash2 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useForm } from "react-hook-form"
 import { useNavigate } from "react-router"
@@ -22,7 +22,7 @@ import {
 import {
   getPurchaseOrderDisplayStyle,
 } from "@/lib/purchase-orders"
-import { createPurchaseOrderWorkflowMetrics } from "@/lib/purchase-order-workflow-metrics"
+import { purchaseOrderWorkflowMetrics } from "@/lib/purchase-order-workflow-metrics"
 import { EmptyState } from "@/components/shared/empty-state"
 import { LoadingState } from "@/components/shared/loading-state"
 import type { ApiError } from "@/lib/api"
@@ -38,8 +38,6 @@ import {
   type ReferenceData,
   type ReferenceOption,
 } from "@/services/linkin-api"
-import { useAppDispatch, useAppSelector } from "@/store/hooks"
-import { addNotification } from "@/store/slices/notification-slice"
 import type { CreateOrderRequest } from "@/lib/adapters/purchase-order"
 import type { PurchaseOrder } from "@/types/modules"
 
@@ -161,10 +159,6 @@ function messageOf(error: unknown, fallback: string) {
   return data?.message ?? fallback
 }
 
-function createNotificationId() {
-  return `notif-${Date.now()}`
-}
-
 /**
  * The form's starting values for an order being edited.
  *
@@ -277,7 +271,6 @@ function getStyleCreateFields(fields: ModalFormField[]): ModalFormField[] {
 }
 
 export function MerchandiseListPage() {
-  const dispatch = useAppDispatch()
   const navigate = useNavigate()
   const { user } = useAuth()
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
@@ -299,7 +292,9 @@ export function MerchandiseListPage() {
     data: apiOrders,
     isLoading: isLoadingOrders,
     error: ordersError,
-  } = useGetMerchandiseOrdersQuery(undefined)
+    // With the yarn and accessories columns: this is the screen that draws
+    // them, and they cost five extra queries nobody else wants.
+  } = useGetMerchandiseOrdersQuery({ withMaterials: true })
 
   const { data: reference } = useGetReferenceDataQuery("buyers,styles,gauges")
 
@@ -314,9 +309,6 @@ export function MerchandiseListPage() {
   const [advanceOrder] = useAdvanceMerchandiseOrderMutation()
 
   const purchaseOrders = useMemo(() => apiOrders ?? [], [apiOrders])
-  const deliveryBatches = useAppSelector((state) => state.yarnCheck.deliveryBatches)
-  const stockMovements = useAppSelector((state) => state.yarnCheck.stockMovements)
-  const supplierOrders = useAppSelector((state) => state.yarnCheck.supplierOrders)
   const [activeFilter, setActiveFilter] = useState("All POs")
   const [searchQuery, setSearchQuery] = useState("")
   const { register, handleSubmit, reset } = useForm<PurchaseOrderFormValues>({
@@ -524,19 +516,6 @@ export function MerchandiseListPage() {
         : `Purchase order ${result.data.poNumber} created.`
     )
 
-    if (!editingOrder) {
-      dispatch(
-        addNotification({
-          id: createNotificationId(),
-          title: `New PO created: ${result.data.poNumber}`,
-          description: `${result.data.style || result.data.styleNo} is in Merchandise and ready for workflow follow-up.`,
-          time: "Just now",
-          read: false,
-          targetRoles: ["merchandising_user", "management_user", "super_admin"],
-        })
-      )
-    }
-
     reset(defaultFormValues)
     setEditingOrder(null)
     setIsCreateModalOpen(false)
@@ -584,16 +563,7 @@ export function MerchandiseListPage() {
         return
       }
 
-      dispatch(
-        addNotification({
-          id: createNotificationId(),
-          title: `PO sent to Design: ${getOrderDisplayNo(po)}`,
-          description: `${getPurchaseOrderDisplayStyle(po)} is now waiting for Design consumption submission.`,
-          time: "Just now",
-          read: false,
-          targetRoles: ["design_user", "management_user", "super_admin"],
-        })
-      )
+
       if (user?.role === "super_admin") {
         toast.success(
           `Consumption request sent for ${getOrderDisplayNo(po)}.`
@@ -628,17 +598,14 @@ export function MerchandiseListPage() {
   const productionCount = purchaseOrders.filter(
     (p) => p.status === "Sent to Knitting"
   ).length
-  const purchaseOrderWorkflowMetrics = useMemo(() => {
-    return createPurchaseOrderWorkflowMetrics({
-      purchaseOrders,
-      deliveryBatches,
-      stockMovements,
-      supplierOrders,
-    })
-  }, [deliveryBatches, purchaseOrders, stockMovements, supplierOrders])
+  // Read off the orders themselves, which arrived carrying them.
+  const workflowMetrics = useMemo(
+    () => purchaseOrderWorkflowMetrics(purchaseOrders),
+    [purchaseOrders]
+  )
   const purchaseOrderWorkflowColumns = useMemo(
     () =>
-      getPurchaseOrderWorkflowColumns(purchaseOrderWorkflowMetrics).map((column) =>
+      getPurchaseOrderWorkflowColumns(workflowMetrics).map((column) =>
         column.key === "sl"
           ? {
             ...column,
@@ -647,7 +614,7 @@ export function MerchandiseListPage() {
           }
           : column
       ),
-    [purchaseOrderWorkflowMetrics]
+    [workflowMetrics]
   )
 
   if (isLoadingOrders) {
@@ -803,6 +770,23 @@ export function MerchandiseListPage() {
                   >
                     <Pencil className="size-3.5" />
                     <span className="hidden sm:inline">Edit</span>
+                  </Button>
+                  {/*
+                    What this buyer's order carries beyond the colour and size
+                    grid — the countries it splits into, who is named on it, the
+                    numbers they call it by.
+                  */}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 w-7 cursor-pointer rounded-lg px-0 text-[11px] sm:w-auto sm:px-2"
+                    onClick={() => navigate(`/merchandise/orders/${po.id}/structure`)}
+                    aria-label="Order structure"
+                    title="Countries, parties and the buyer's own numbers"
+                  >
+                    <Globe2 className="size-3.5" />
+                    <span className="hidden sm:inline">Structure</span>
                   </Button>
                   <Button
                     type="button"

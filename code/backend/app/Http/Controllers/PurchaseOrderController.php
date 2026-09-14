@@ -5,12 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\PoFieldDefinition;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderExtra;
+use App\Services\OrderMaterialViewService;
 use App\Services\PurchaseOrderService;
 use App\Services\WorkflowService;
 use App\Support\ActingContext;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -25,6 +27,7 @@ class PurchaseOrderController extends Controller
     public function __construct(
         private readonly PurchaseOrderService $orders,
         private readonly WorkflowService $workflow,
+        private readonly OrderMaterialViewService $materials,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -37,10 +40,15 @@ class PurchaseOrderController extends Controller
             'order_type' => ['nullable', 'in:SAMPLE,BULK'],
             'search' => ['nullable', 'string', 'max:60'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
+            // The yarn and accessories columns the PO list draws beside every
+            // order. Asked for, because most callers do not want five extra
+            // queries for figures they will not show.
+            'with_materials' => ['nullable', 'boolean'],
         ]);
 
         $page = PurchaseOrder::query()
-            ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge'])
+            ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge',
+                'createdBy:user_id,full_name',])
             ->when($filters['status_id'] ?? null, fn ($q, $v) => $q->where('status_id', $v))
             ->when($filters['status_code'] ?? null, fn ($q, $v) => $q->whereHas(
                 'status', fn ($s) => $s->where('status_code', $v)
@@ -60,10 +68,128 @@ class PurchaseOrderController extends Controller
             ->orderByDesc('po_id')
             ->paginate($filters['per_page'] ?? 50);
 
+        $materials = ($filters['with_materials'] ?? false)
+            ? $this->materials->forOrders(
+                collect($page->items())->pluck('po_id')->map(fn ($id) => (int) $id)->all()
+            )
+            : [];
+
         return ApiResponse::paginated(
             $page,
-            collect($page->items())->map(fn ($po) => $this->present($po))->values()
+            collect($page->items())
+                ->map(fn ($po) => $this->present($po) + array_filter([
+                    'materials' => $materials[$po->po_id] ?? null,
+                ], fn ($value) => $value !== null))
+                ->values()
         );
+    }
+
+    /**
+     * Where every open order is standing, and what is about to be late.
+     *
+     * A merchandiser's day is chasing orders that are sitting with somebody
+     * else, so the pipeline is grouped by the module that currently owns the
+     * stage rather than by status code: "Design has four of mine" is the
+     * sentence, not "four are SENT_TO_DESIGN".
+     *
+     * Counted here rather than in the browser. The order list is paged, and a
+     * screen that counts the page it was handed reports on fifty orders while
+     * calling the number a total.
+     *
+     * Nothing is padded. A list with two rows is shown with two rows — a
+     * heading that says "due this month" over an order due in March is worse
+     * than an empty table, because the empty table is true.
+     */
+    public function summary(): JsonResponse
+    {
+        $today = now()->toDateString();
+        $monthStart = now()->startOfMonth()->toDateString();
+        $monthEnd = now()->endOfMonth()->toDateString();
+
+        // The date an order is judged by. The client's orders carry a CCD; the
+        // ones that do not fall back to the delivery date, because an order
+        // with neither cannot be late and an order with one should not escape
+        // the count for want of the other.
+        $due = 'COALESCE(purchase_orders.ccd, purchase_orders.delivery_date)';
+
+        // Not aliased. The company scope and the soft-delete scope each qualify
+        // their column with the model's own table name, and an alias would
+        // leave both pointing at a table the query no longer has — which is how
+        // a boundary quietly stops being one.
+        $open = fn () => PurchaseOrder::query()
+            ->join('po_statuses as st', 'st.status_id', '=', 'purchase_orders.status_id')
+            ->where('st.is_terminal', 0);
+
+        $pipeline = $open()
+            ->join('po_stages as sg', 'sg.stage_id', '=', 'st.stage_id')
+            ->join('modules as m', 'm.module_id', '=', 'sg.owning_module_id')
+            ->groupBy('sg.stage_id', 'sg.stage_name', 'sg.sequence_order', 'm.module_key', 'm.module_name')
+            ->orderBy('sg.sequence_order')
+            ->get([
+                'sg.stage_name as stage',
+                'm.module_key as owner_key',
+                'm.module_name as owner',
+                DB::raw('COUNT(*) as orders'),
+                DB::raw('COALESCE(SUM(purchase_orders.confirmed_qty), 0) as qty'),
+            ])
+            ->map(fn ($row) => [
+                'stage' => $row->stage,
+                'owner' => $row->owner,
+                'owner_key' => $row->owner_key,
+                'orders' => (int) $row->orders,
+                'qty' => (float) $row->qty,
+                // Merchandising raised it, but it is not merchandising's move.
+                'waiting_on_somebody_else' => $row->owner_key !== 'merchandise',
+            ])
+            ->values();
+
+        // selectRaw rather than a raw select list: the dates are bindings that
+        // belong to the select, and they have to travel with it.
+        $totals = $open()
+            ->selectRaw('COUNT(*) as open_orders')
+            ->selectRaw('COUNT(DISTINCT purchase_orders.style_id) as styles')
+            ->selectRaw('COALESCE(SUM(purchase_orders.confirmed_qty), 0) as confirmed_qty')
+            ->selectRaw('COALESCE(SUM(purchase_orders.balance_qty), 0) as balance_qty')
+            ->selectRaw("SUM(CASE WHEN {$due} < ? THEN 1 ELSE 0 END) as past_their_date", [$today])
+            ->selectRaw(
+                "SUM(CASE WHEN {$due} BETWEEN ? AND ? THEN 1 ELSE 0 END) as due_this_month",
+                [$monthStart, $monthEnd]
+            )
+            ->first();
+
+        $newOrders = PurchaseOrder::query()
+            ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge',
+                'createdBy:user_id,full_name',])
+            ->whereHas('status', fn ($q) => $q->whereIn('status_code', ['DRAFT', 'CREATED']))
+            ->orderByDesc('po_id')
+            ->limit(12)
+            ->get();
+
+        $dueThisMonth = PurchaseOrder::query()
+            ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge',
+                'createdBy:user_id,full_name',])
+            ->whereHas('status', fn ($q) => $q->where('is_terminal', 0))
+            ->whereRaw('COALESCE(ccd, delivery_date) BETWEEN ? AND ?', [$monthStart, $monthEnd])
+            ->orderByRaw('COALESCE(ccd, delivery_date)')
+            ->limit(50)
+            ->get();
+
+        return ApiResponse::ok([
+            'open_orders' => (int) ($totals->open_orders ?? 0),
+            'styles' => (int) ($totals->styles ?? 0),
+            // Cast because MySQL hands a SUM back as a decimal string, and
+            // "0.00" is not zero to the comparison that colours a card.
+            'confirmed_qty' => (float) ($totals->confirmed_qty ?? 0),
+            'balance_qty' => (float) ($totals->balance_qty ?? 0),
+            'past_their_date' => (int) ($totals->past_their_date ?? 0),
+            'due_this_month' => (int) ($totals->due_this_month ?? 0),
+            'waiting_on_others' => (int) $pipeline
+                ->where('waiting_on_somebody_else', true)
+                ->sum('orders'),
+            'pipeline' => $pipeline,
+            'new_orders' => $newOrders->map(fn ($po) => $this->present($po))->values(),
+            'due_this_month_orders' => $dueThisMonth->map(fn ($po) => $this->present($po))->values(),
+        ]);
     }
 
     public function show(int $id): JsonResponse
@@ -302,6 +428,10 @@ class PurchaseOrderController extends Controller
             'delivery_date' => $po->delivery_date?->toDateString(),
             'ccd' => $po->ccd?->toDateString(),
             'item_name_code' => $po->item_name_code,
+            // Who raised the order, which in this building is who answers
+            // for it. The management report has a column for this name and
+            // had been filling it in from a list of demo users.
+            'merchandiser' => $po->createdBy?->full_name,
             'pp_status' => $po->pp_status,
             'shipment_sample' => $po->shipment_sample,
         ];

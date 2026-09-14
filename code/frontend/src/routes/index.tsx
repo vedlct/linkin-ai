@@ -3,17 +3,28 @@ import { createBrowserRouter, Navigate } from "react-router"
 import { RolesPage } from "@/pages/admin/RolesPage"
 import { UsersPage } from "@/pages/admin/UsersPage"
 import { AuthLayout } from "@/layouts/AuthLayout"
+import { FloorDailyProgressPage } from "@/pages/production/floor/FloorDailyProgressPage"
+import { FloorDashboardPage } from "@/pages/production/floor/FloorDashboardPage"
+import { FloorIssueLogPage } from "@/pages/production/floor/FloorIssueLogPage"
+import { FloorPlanningPage } from "@/pages/production/floor/FloorPlanningPage"
+import { FloorRequisitionPage } from "@/pages/production/floor/FloorRequisitionPage"
+import { BudgetCeilingsPage } from "@/pages/budget/BudgetCeilingsPage"
+import { BudgetDashboardPage } from "@/pages/budget/BudgetDashboardPage"
+import { ExchangeRatesPage } from "@/pages/budget/ExchangeRatesPage"
+import { PiApprovalsPage } from "@/pages/budget/PiApprovalsPage"
+import { PiDecisionsPage } from "@/pages/budget/PiDecisionsPage"
+import { CommercialDashboardPage } from "@/pages/commercial/CommercialDashboardPage"
+import { ExportsPage } from "@/pages/commercial/ExportsPage"
+import { GoodsReceiptsPage } from "@/pages/commercial/GoodsReceiptsPage"
+import { LettersOfCreditPage } from "@/pages/commercial/LettersOfCreditPage"
+import { PaymentsPage } from "@/pages/commercial/PaymentsPage"
+import { CapacityPlanningPage } from "@/pages/capacity/CapacityPlanningPage"
+import { DefectAnalysisPage } from "@/pages/quality/DefectAnalysisPage"
+import { InspectionRegisterPage } from "@/pages/quality/InspectionRegisterPage"
+import { RequirementsPage } from "@/pages/sourcing/RequirementsPage"
+import { SourcingDashboardPage } from "@/pages/sourcing/SourcingDashboardPage"
+import { SupplierPiListPage } from "@/pages/sourcing/SupplierPiListPage"
 import { DashboardLayout } from "@/layouts/DashboardLayout"
-import { FinishingStoreIssueLogPage } from "@/pages/finishing/FinishingStoreIssueLogPage"
-import { KnittingDailyProgressPage } from "@/pages/knitting/KnittingDailyProgressPage"
-import { KnittingIssuanceLogPage } from "@/pages/knitting/KnittingIssuanceLogPage"
-import { KnittingPlanningPage } from "@/pages/knitting/KnittingPlanningPage"
-import { KnittingRequisitionPage } from "@/pages/knitting/KnittingRequisitionPage"
-import { LinkingStoreIssueLogPage } from "@/pages/linking/LinkingStoreIssueLogPage"
-import { LinkingStoreRequisitionPage } from "@/pages/linking/LinkingStoreRequisitionPage"
-import { FinishingPage } from "@/pages/production/FinishingPage"
-import { KnittingPage } from "@/pages/production/KnittingPage"
-import { LinkingPage } from "@/pages/production/LinkingPage"
 import { ChangePasswordPage } from "@/pages/auth/ChangePasswordPage"
 import { ForgotPasswordPage } from "@/pages/auth/ForgotPasswordPage"
 import { LoginPage } from "@/pages/auth/LoginPage"
@@ -21,66 +32,49 @@ import { ResetPasswordPage } from "@/pages/auth/ResetPasswordPage"
 import { NotFoundPage } from "@/pages/common/NotFoundPage"
 import { UnauthorizedPage } from "@/pages/common/UnauthorizedPage"
 import { ExecutiveDashboardPage } from "@/pages/dashboard/ExecutiveDashboardPage"
-import {
-  DesignDashboardPage,
-  DesignReportsPage,
-  DesignSettingsPage,
-  DesignSubmittedPoListPage,
-  DesignStylePoPage,
-} from "@/pages/design/DesignModulePages"
+import { DesignReportsPage, DesignSettingsPage } from "@/pages/design/DesignModulePages"
+import { DesignRequestsPage } from "@/pages/design/DesignRequestsPage"
+import { MasterDataPage } from "@/pages/merchandise/MasterDataPage"
+import { MerchandiseSourcingViewPage } from "@/pages/merchandise/MerchandiseSourcingViewPage"
+import { MerchandiseStockPage } from "@/pages/merchandise/MerchandiseStockPage"
 import { MerchandiseListPage } from "@/pages/merchandise/MerchandiseListPage"
 import { PoDocumentsPage } from "@/pages/merchandise/PoDocumentsPage"
 import { PoReviewPage } from "@/pages/merchandise/PoReviewPage"
-import { MerchandisePreBookingPage } from "@/pages/merchandise/MerchandisePreBookingPage"
+import { PoStructurePage } from "@/pages/merchandise/PoStructurePage"
+import { MerchandiseDashboardPage } from "@/pages/merchandise/MerchandiseDashboardPage"
+import { PreBookingPage } from "@/pages/merchandise/PreBookingPage"
+import { ShipmentsPage } from "@/pages/merchandise/ShipmentsPage"
 import { SampleCyclePage } from "@/pages/sample/SampleCyclePage"
 import { SampleDashboardPage } from "@/pages/sample/SampleDashboardPage"
 import { SampleRoundsPage } from "@/pages/sample/SampleRoundsPage"
 import { SampleStatusReportPage } from "@/pages/sample/SampleStatusReportPage"
-import { MerchandiseMasterExcelPage } from "@/pages/merchandise/MerchandiseMasterExcelPage"
-import { MerchandiseProductionPage } from "@/pages/merchandise/MerchandiseProductionPage"
-import { MerchandiseSourcingPage } from "@/pages/merchandise/MerchandiseSourcingPage"
-import { MerchandiseSupplierPage } from "@/pages/merchandise/MerchandiseSupplierPage"
-import {
-  MerchandiseDashboardPage,
-  MerchandiseInventoryPage,
-  MerchandiseStoreInventoryPage,
-  MerchandiseSettingsPage,
-  MerchandiseShipmentPage,
-} from "@/pages/merchandise/MerchandiseModulePages"
+import { MerchandiseSettingsPage } from "@/pages/merchandise/MerchandiseSettingsPage"
 import { UserProfilePage } from "@/pages/profile/UserProfilePage"
-import { BwslDislProdSummeryPage } from "@/pages/reports/BwslDislProdSummeryPage"
-import {
-  ManagementPoDetailTrackerPage,
-  MerchandiseManagementReportPage,
-} from "@/pages/reports/ManagementPoDetailTrackerPage"
-import { MonthlyConfirmedQtyPage } from "@/pages/reports/MonthlyConfirmedQtyPage"
-import { InitialBookingCfmdBalancePage } from "@/pages/reports/InitialBookingCfmdBalancePage"
-import { OrderSummaryPage } from "@/pages/reports/OrderSummaryPage"
-import { ReportsPage } from "@/pages/reports/ReportsPage"
+import { BookingVariancePage } from "@/pages/reports/BookingVariancePage"
+import { ManagementDashboardPage } from "@/pages/reports/ManagementDashboardPage"
+import { MerchandiseManagementReportPage } from "@/pages/reports/MerchandiseManagementReportPage"
+import { MonthlyConfirmedPage } from "@/pages/reports/MonthlyConfirmedPage"
+import { OrderBookingSummaryPage } from "@/pages/reports/OrderBookingSummaryPage"
+import { PoTrackerPage } from "@/pages/reports/PoTrackerPage"
+import { ProductionSummaryPage } from "@/pages/reports/ProductionSummaryPage"
 import { DefaultRedirect } from "@/routes/default-redirect"
+import { StockLedgerPage } from "@/pages/production/StockLedgerPage"
+import { TransfersPage } from "@/pages/production/TransfersPage"
 import { ProtectedRoute } from "@/routes/protected-route"
-import { StoreControlPage } from "@/pages/store/StoreControlPage"
-import {
-  StoreAccessoriesInspectionReportPage,
-  StoreAccessoriesReceivingReportPage,
-  StoreInspectionPage,
-  StoreInventoryPage,
-  StoreReportsPage,
-} from "@/pages/store/StoreModulePages"
-import { StorePoListPage } from "@/pages/store/StorePoListPage"
-import { StoreReceiveAccessoriesPage } from "@/pages/store/StoreReceiveAccessoriesPage"
-import { YarnControlPage } from "@/pages/yarn/YarnControlPage"
-import { YarnCheckRequestsPage } from "@/pages/yarn/YarnCheckRequestsPage"
-import { YarnSupplierOrderPage } from "@/pages/yarn/YarnSupplierOrderPage"
-import { YarnDeliveryLogPage } from "@/pages/yarn/YarnDeliveryLogPage"
-import { YarnBatchInspectionPage } from "@/pages/yarn/YarnBatchInspectionPage"
-import { YarnIssueToKnittingPage } from "@/pages/yarn/YarnIssueToKnittingPage"
-import { YarnPoListPage, YarnSwatchCardPage } from "@/pages/yarn/YarnAdditionalPages"
-import {
-  YarnSwatchPhysicalTestReportPage,
-  YarnTestReportPage,
-} from "@/pages/yarn/YarnReportPages"
-import { YarnInventoryPage } from "@/pages/yarn/YarnModulePages"
+import { StoreDashboardPage } from "@/pages/store/StoreDashboardPage"
+import { StoreInventoryPage } from "@/pages/store/StoreInventoryPage"
+import { StoreOrdersPage } from "@/pages/store/StoreOrdersPage"
+import { StoreReceiptsPage } from "@/pages/store/StoreReceiptsPage"
+import { StoreReportsPage } from "@/pages/store/StoreReportsPage"
+import { StoreRequisitionQueuePage } from "@/pages/store/StoreRequisitionQueuePage"
+import { YarnDashboardPage } from "@/pages/yarn/YarnDashboardPage"
+import { YarnInspectionPage } from "@/pages/yarn/YarnInspectionPage"
+import { YarnIssuePage } from "@/pages/yarn/YarnIssuePage"
+import { YarnOrdersPage } from "@/pages/yarn/YarnOrdersPage"
+import { YarnRequestsPage } from "@/pages/yarn/YarnRequestsPage"
+import { YarnStorePage } from "@/pages/yarn/YarnStorePage"
+import { YarnSwatchCardsPage } from "@/pages/yarn/YarnSwatchCardsPage"
+import { YarnTestReportsPage } from "@/pages/yarn/YarnTestReportsPage"
 
 const basename = import.meta.env.BASE_URL === "/" ? "/" : import.meta.env.BASE_URL.replace(/\/$/, "")
 
@@ -152,41 +146,62 @@ export const router = createBrowserRouter([
                 path: "/merchandise/po-documents/:id",
                 element: <PoReviewPage />,
               },
+              // What a buyer's order carries beyond the colour and size grid.
+              {
+                path: "/merchandise/orders/:id/structure",
+                element: <PoStructurePage />,
+              },
               {
                 path: "/merchandise/pre-booking",
-                element: <MerchandisePreBookingPage />,
+                element: <PreBookingPage />,
               },
               {
                 path: "/pre-booking",
                 element: <Navigate to="/merchandise/pre-booking" replace />,
               },
+              // Yarn and the store own buying and chasing. This answers the
+              // merchandiser's question instead: has anybody bought what my
+              // order needs, and will it be here in time.
               {
                 path: "/merchandise/sourcing",
-                element: <MerchandiseSourcingPage />,
+                element: <MerchandiseSourcingViewPage />,
+              },
+              // The four things everything else points at. Nothing can be
+              // recorded until they exist, so they are one screen rather
+              // than four buried ones.
+              {
+                path: "/merchandise/masters",
+                element: <MasterDataPage />,
               },
               {
                 path: "/merchandise/supplier",
-                element: <MerchandiseSupplierPage />,
+                element: <Navigate to="/merchandise/masters" replace />,
               },
+              // The floors' own screens are the real ones; a merchandiser
+              // reads them rather than keeping a second copy.
               {
                 path: "/merchandise/production",
-                element: <MerchandiseProductionPage />,
+                element: <Navigate to="/production/transfers" replace />,
               },
               {
                 path: "/merchandise/inventory",
                 element: <Navigate to="/merchandise/inventory/yarn" replace />,
               },
+              // The same lots the yarn and store screens show, without the
+              // actions that belong to those departments.
               {
                 path: "/merchandise/inventory/yarn",
-                element: <MerchandiseInventoryPage />,
+                element: <MerchandiseStockPage category="Yarn" />,
               },
               {
                 path: "/merchandise/inventory/store",
-                element: <MerchandiseStoreInventoryPage />,
+                element: <MerchandiseStockPage category="Accessory" />,
               },
+              // The container and its loading list — which is also what the
+              // quality block on release reads.
               {
                 path: "/merchandise/shipment",
-                element: <MerchandiseShipmentPage />,
+                element: <ShipmentsPage />,
               },
               {
                 path: "/merchandise/report",
@@ -196,9 +211,152 @@ export const router = createBrowserRouter([
                 path: "/merchandise/settings",
                 element: <MerchandiseSettingsPage />,
               },
+              // The masters have a screen of their own now.
               {
                 path: "/merchandise/master-excel",
-                element: <MerchandiseMasterExcelPage />,
+                element: <Navigate to="/merchandise/masters" replace />,
+              },
+            ],
+          },
+          {
+            // The gate. GM Boss sets a ceiling and decides every supplier
+            // invoice against it; management reads the same screens without
+            // being able to move a figure, which is what the module's read-only
+            // grant in the database already says.
+            //
+            // Opening these screens is not authority to approve — that is
+            // decided per approver in the database, and an approver who holds
+            // none is refused at the moment of the decision rather than here.
+            element: (
+              <ProtectedRoute
+                allowedRoles={["super_admin", "gm_boss", "management_user"]}
+              />
+            ),
+            children: [
+              {
+                path: "/budget",
+                element: <Navigate to="/budget/dashboard" replace />,
+              },
+              {
+                path: "/budget/dashboard",
+                element: <BudgetDashboardPage />,
+              },
+              {
+                path: "/budget/ceilings",
+                element: <BudgetCeilingsPage />,
+              },
+              {
+                path: "/budget/approvals",
+                element: <PiApprovalsPage />,
+              },
+              {
+                path: "/budget/decisions",
+                element: <PiDecisionsPage />,
+              },
+              {
+                path: "/budget/exchange-rates",
+                element: <ExchangeRatesPage />,
+              },
+            ],
+          },
+          {
+            // Gauge-wise machine minutes. Merchandising plans against it and
+            // management reads it; 017 grants both.
+            element: (
+              <ProtectedRoute
+                allowedRoles={["super_admin", "merchandising_user", "management_user"]}
+              />
+            ),
+            children: [
+              {
+                path: "/capacity",
+                element: <Navigate to="/capacity/planning" replace />,
+              },
+              {
+                path: "/capacity/planning",
+                element: <CapacityPlanningPage />,
+              },
+            ],
+          },
+          {
+            // One inspection register across the whole factory, and its own
+            // role: the client's Q32 asked for QC to have a login apart from
+            // the yarn and store departments that used to hold inspection.
+            element: <ProtectedRoute allowedRoles={["super_admin", "qc_user"]} />,
+            children: [
+              {
+                path: "/quality",
+                element: <Navigate to="/quality/dashboard" replace />,
+              },
+              {
+                path: "/quality/dashboard",
+                element: <InspectionRegisterPage />,
+              },
+              {
+                path: "/quality/defects",
+                element: <DefectAnalysisPage />,
+              },
+            ],
+          },
+          {
+            // What happens after the price is approved: money out under a
+            // credit or by transfer, and goods in against the invoice. Its own
+            // module and its own role — the person who releases money is not
+            // the person who negotiated the price or the one who approved it.
+            element: (
+              <ProtectedRoute allowedRoles={["super_admin", "commercial_user"]} />
+            ),
+            children: [
+              {
+                path: "/commercial",
+                element: <Navigate to="/commercial/dashboard" replace />,
+              },
+              {
+                path: "/commercial/dashboard",
+                element: <CommercialDashboardPage />,
+              },
+              {
+                path: "/commercial/payments",
+                element: <PaymentsPage />,
+              },
+              {
+                path: "/commercial/letters-of-credit",
+                element: <LettersOfCreditPage />,
+              },
+              {
+                path: "/commercial/goods-receipts",
+                element: <GoodsReceiptsPage />,
+              },
+              {
+                path: "/commercial/exports",
+                element: <ExportsPage />,
+              },
+            ],
+          },
+          {
+            // The document, rather than the decision. Merchandising and
+            // sourcing both raise Performa Invoices; neither can decide on one.
+            element: (
+              <ProtectedRoute
+                allowedRoles={["super_admin", "merchandising_user", "sourcing_user"]}
+              />
+            ),
+            children: [
+              {
+                path: "/sourcing",
+                element: <Navigate to="/sourcing/dashboard" replace />,
+              },
+              {
+                path: "/sourcing/dashboard",
+                element: <SourcingDashboardPage />,
+              },
+              {
+                path: "/sourcing/requirements",
+                element: <RequirementsPage />,
+              },
+              {
+                path: "/sourcing/invoices",
+                element: <SupplierPiListPage />,
               },
             ],
           },
@@ -251,17 +409,20 @@ export const router = createBrowserRouter([
                 path: "/design",
                 element: <Navigate to="/design/dashboard" replace />,
               },
+              // One screen, three cuts of the same queue. The dashboard is the
+              // whole of it with the counts on top, which for this module is
+              // what a dashboard honestly is.
               {
                 path: "/design/dashboard",
-                element: <DesignDashboardPage />,
+                element: <DesignRequestsPage queue="all" />,
               },
               {
                 path: "/design/request-consumption",
-                element: <DesignStylePoPage />,
+                element: <DesignRequestsPage queue="design" />,
               },
               {
                 path: "/design/submitted-po-list",
-                element: <DesignSubmittedPoListPage />,
+                element: <DesignRequestsPage queue="merchandising" />,
               },
               {
                 path: "/design/request",
@@ -294,47 +455,51 @@ export const router = createBrowserRouter([
               },
               {
                 path: "/yarn/dashboard",
-                element: <YarnControlPage />,
-              },
-              {
-                path: "/yarn/po-list",
-                element: <YarnPoListPage />,
+                element: <YarnDashboardPage />,
               },
               {
                 path: "/yarn/requisition",
-                element: <YarnCheckRequestsPage />,
+                element: <YarnRequestsPage />,
+              },
+              // Orders and the lots arriving against them are one screen:
+              // recording an arrival means opening the order it is against, and
+              // two screens would mean finding the order twice.
+              {
+                path: "/yarn/po-list",
+                element: <YarnOrdersPage />,
               },
               {
                 path: "/yarn/receipt",
-                element: <YarnDeliveryLogPage />,
+                element: <YarnOrdersPage />,
               },
               {
                 path: "/yarn/inspection",
-                element: <YarnBatchInspectionPage />,
-              },
-              {
-                path: "/yarn/report",
-                element: <YarnTestReportPage />,
-              },
-              {
-                path: "/yarn/report/swatch-physical",
-                element: <YarnSwatchPhysicalTestReportPage />,
-              },
-              {
-                path: "/yarn/inventory",
-                element: <YarnInventoryPage />,
+                element: <YarnInspectionPage />,
               },
               {
                 path: "/yarn/swatch-card",
-                element: <YarnSwatchCardPage />,
+                element: <YarnSwatchCardsPage />,
               },
+              {
+                path: "/yarn/report",
+                element: <YarnTestReportsPage />,
+              },
+              {
+                path: "/yarn/inventory",
+                element: <YarnStorePage />,
+              },
+              {
+                path: "/yarn/issue-to-knitting",
+                element: <YarnIssuePage />,
+              },
+              // Where the module's own older paths pointed.
               {
                 path: "/yarn/check-requests",
                 element: <Navigate to="/yarn/requisition" replace />,
               },
               {
                 path: "/yarn/supplier-orders",
-                element: <YarnSupplierOrderPage />,
+                element: <Navigate to="/yarn/po-list" replace />,
               },
               {
                 path: "/yarn/delivery-log",
@@ -345,8 +510,8 @@ export const router = createBrowserRouter([
                 element: <Navigate to="/yarn/inspection" replace />,
               },
               {
-                path: "/yarn/issue-to-knitting",
-                element: <YarnIssueToKnittingPage />,
+                path: "/yarn/report/swatch-physical",
+                element: <Navigate to="/yarn/report" replace />,
               },
             ],
           },
@@ -355,23 +520,44 @@ export const router = createBrowserRouter([
             children: [
               {
                 path: "/store",
-                element: <StoreControlPage />,
+                element: <StoreDashboardPage />,
               },
               {
                 path: "/store/po-list",
-                element: <StorePoListPage />,
+                element: <StoreOrdersPage />,
               },
+              // Entering a delivery and checking it are one conversation: the
+              // challan is entered in the morning and walked round the shelf in
+              // the afternoon, by the same person. Two screens would mean
+              // finding the challan twice.
               {
                 path: "/store/receive-accessories",
-                element: <StoreReceiveAccessoriesPage />,
+                element: <StoreReceiptsPage mode="receiving" />,
+              },
+              {
+                path: "/store/inspection",
+                element: <StoreReceiptsPage mode="inspection" />,
               },
               {
                 path: "/store/requisitions",
-                element: <Navigate to="/store/po-list" replace />,
+                element: <StoreRequisitionQueuePage />,
               },
               {
+                path: "/store/inventory",
+                element: <StoreInventoryPage />,
+              },
+              {
+                path: "/store/reports",
+                element: <StoreReportsPage />,
+              },
+              // Where the module's own older paths pointed.
+              {
                 path: "/store/issue-log",
-                element: <Navigate to="/store/po-list" replace />,
+                element: <Navigate to="/store/requisitions" replace />,
+              },
+              {
+                path: "/store/floor-delivery",
+                element: <Navigate to="/store/requisitions" replace />,
               },
               {
                 path: "/store/accessories-po",
@@ -382,28 +568,12 @@ export const router = createBrowserRouter([
                 element: <Navigate to="/store/receive-accessories" replace />,
               },
               {
-                path: "/store/inspection",
-                element: <StoreInspectionPage />,
-              },
-              {
-                path: "/store/inventory",
-                element: <StoreInventoryPage />,
-              },
-              {
-                path: "/store/floor-delivery",
-                element: <Navigate to="/store/po-list" replace />,
-              },
-              {
-                path: "/store/reports",
-                element: <StoreReportsPage />,
-              },
-              {
                 path: "/store/reports/accessories-inspection",
-                element: <StoreAccessoriesInspectionReportPage />,
+                element: <Navigate to="/store/reports" replace />,
               },
               {
                 path: "/store/reports/accessories-receiving",
-                element: <StoreAccessoriesReceivingReportPage />,
+                element: <Navigate to="/store/reports" replace />,
               },
               {
                 path: "/store/status-report",
@@ -451,45 +621,71 @@ export const router = createBrowserRouter([
                 path: "/production",
                 element: <Navigate to="/production/knitting" replace />,
               },
+              // Not a floor: the two screens that cut across all of them. The
+              // ledger says why a balance is what it is, and the hand-overs say
+              // where work in progress actually is.
+              {
+                path: "/production/ledger",
+                element: <StockLedgerPage />,
+              },
+              {
+                path: "/production/transfers",
+                element: <TransfersPage />,
+              },
+              // The three floors keep the same four records and differ only by
+              // the stage they are filtered on, which is how the API serves
+              // them — so they are the same four screens with the stage passed
+              // in, rather than three sets of near-identical pages.
               {
                 path: "/production/knitting",
-                element: <KnittingPage />,
+                element: (
+                  <FloorDashboardPage
+                    stage="Knitting"
+                    planningRoute="/production/knitting/planning"
+                    requisitionRoute="/production/knitting/requisition"
+                  />
+                ),
               },
               {
                 path: "/production/knitting/planning",
-                element: <KnittingPlanningPage />,
+                element: <FloorPlanningPage stage="Knitting" />,
               },
               {
                 path: "/production/knitting/requisition",
-                element: <KnittingRequisitionPage />,
+                element: <FloorRequisitionPage stage="Knitting" />,
               },
               {
                 path: "/production/knitting/issuance",
-                element: <KnittingIssuanceLogPage />,
+                element: <FloorIssueLogPage stage="Knitting" />,
               },
               {
                 path: "/production/knitting/daily",
-                element: <KnittingDailyProgressPage />,
+                element: <FloorDailyProgressPage stage="Knitting" />,
               },
               {
                 path: "/production/linking",
-                element: <LinkingPage />,
+                element: (
+                  <FloorDashboardPage
+                    stage="Linking"
+                    requisitionRoute="/production/linking/requisition"
+                  />
+                ),
               },
               {
                 path: "/production/linking/requisition",
-                element: <LinkingStoreRequisitionPage />,
+                element: <FloorRequisitionPage stage="Linking" />,
               },
               {
                 path: "/production/linking/issuance",
-                element: <LinkingStoreIssueLogPage />,
+                element: <FloorIssueLogPage stage="Linking" />,
               },
               {
                 path: "/production/finishing",
-                element: <FinishingPage />,
+                element: <FloorDashboardPage stage="Finishing" />,
               },
               {
                 path: "/production/finishing/issuance",
-                element: <FinishingStoreIssueLogPage />,
+                element: <FloorIssueLogPage stage="Finishing" />,
               },
             ],
           },
@@ -498,27 +694,27 @@ export const router = createBrowserRouter([
             children: [
               {
                 path: "/management",
-                element: <ReportsPage />,
+                element: <ManagementDashboardPage />,
               },
               {
                 path: "/management/po-tracker",
-                element: <ManagementPoDetailTrackerPage />,
+                element: <PoTrackerPage />,
               },
               {
                 path: "/management/order-booking-summary",
-                element: <OrderSummaryPage />,
+                element: <OrderBookingSummaryPage />,
               },
               {
                 path: "/management/bwsl-disl-prod-summery",
-                element: <BwslDislProdSummeryPage />,
+                element: <ProductionSummaryPage />,
               },
               {
                 path: "/management/month-wise-confirmed-qty",
-                element: <MonthlyConfirmedQtyPage />,
+                element: <MonthlyConfirmedPage />,
               },
               {
                 path: "/management/booking-cfmd-balance",
-                element: <InitialBookingCfmdBalancePage />,
+                element: <BookingVariancePage />,
               },
             ],
           },

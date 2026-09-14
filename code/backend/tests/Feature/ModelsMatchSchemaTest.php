@@ -69,12 +69,29 @@ class ModelsMatchSchemaTest extends TestCase
             $hasCreated = in_array('created_at', $columns, true);
             $hasUpdated = in_array('updated_at', $columns, true);
 
-            if ($model->usesTimestamps() && ! ($hasCreated && $hasUpdated)) {
-                $missing = implode(' and ', array_filter([
-                    $hasCreated ? null : 'created_at',
-                    $hasUpdated ? null : 'updated_at',
-                ]));
-                $problems[] = "{$class}: expects timestamps but '{$table}' has no {$missing}.";
+            // A model may keep one of the two: several tables here record when
+            // a row was written and have nothing to update afterwards, and
+            // those models set UPDATED_AT to null. Asking only for the columns
+            // a model actually maintains keeps the check exact — it still
+            // catches a model expecting a column the table does not have.
+            $wantsCreated = $model->usesTimestamps() && $model->getCreatedAtColumn() !== null;
+            $wantsUpdated = $model->usesTimestamps() && $model->getUpdatedAtColumn() !== null;
+
+            $missing = array_filter([
+                $wantsCreated && ! $hasCreated ? 'created_at' : null,
+                $wantsUpdated && ! $hasUpdated ? 'updated_at' : null,
+            ]);
+
+            if ($missing !== []) {
+                $problems[] = "{$class}: expects timestamps but '{$table}' has no "
+                    .implode(' and ', $missing).'.';
+            }
+
+            // The other way round: a column the table has and the model has
+            // switched off is a column that will sit at its default for ever.
+            if ($model->usesTimestamps() && ! $wantsUpdated && $hasUpdated) {
+                $problems[] = "{$class}: keeps no updated_at but '{$table}' has the column, "
+                    .'so it will never be maintained.';
             }
 
             if (! $model->usesTimestamps() && $hasCreated && $hasUpdated) {

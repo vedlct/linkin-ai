@@ -31,6 +31,47 @@ class AuthenticationTest extends TestCase
         );
     }
 
+    public function test_read_without_write_reaches_the_client_as_two_separate_answers(): void
+    {
+        // The client uses this grant in earnest: management watches the floors
+        // without moving stock, and a merchandiser watches production without
+        // recording a hand-over. A screen that cannot tell the two apart shows
+        // a button the server will refuse, and the person clicking it learns
+        // that from an error rather than from the screen.
+        ['token' => $token] = $this->signIn('management@linkin.ai');
+
+        $permissions = $this->getJson('/api/v1/auth/me', $this->as($token))
+            ->assertOk()->json('data.permissions');
+
+        $this->assertTrue($permissions['production']['read']);
+        $this->assertFalse(
+            $permissions['production']['write'],
+            'Management sees the floors. It does not move stock on them.'
+        );
+    }
+
+    public function test_a_read_only_module_refuses_a_write_and_says_why(): void
+    {
+        ['token' => $token] = $this->signIn('management@linkin.ai');
+
+        // Reading is fine.
+        $this->getJson('/api/v1/transfers', $this->as($token))->assertOk();
+
+        // Writing is not, and the refusal names the module rather than looking
+        // like a missing page — hiding the button on the screen is a courtesy,
+        // this is the control.
+        $this->assertRefused(
+            $this->postJson('/api/v1/transfers', [
+                'po_id' => 1,
+                'from_stage_id' => 1,
+                'to_stage_id' => 2,
+                'transferred_qty' => 10,
+            ], $this->as($token)),
+            'read_only',
+            'The grant is the server\'s to enforce, on every request.'
+        );
+    }
+
     public function test_the_wrong_password_is_refused_without_revealing_which_half_was_wrong(): void
     {
         $user = User::query()->where('email', 'merch@linkin.ai')->firstOrFail();

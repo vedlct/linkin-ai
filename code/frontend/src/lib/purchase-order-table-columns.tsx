@@ -323,6 +323,7 @@ export function getPurchaseOrderWorkflowColumns(
     yarnReceivedQtyByPo: metrics.yarnReceivedQtyByPo ?? {},
     yarnStockBalanceByPo: metrics.yarnStockBalanceByPo ?? {},
     inventoryStatusByPo: metrics.inventoryStatusByPo ?? {},
+    storeInventoryStatusByPo: metrics.storeInventoryStatusByPo ?? {},
     storeInspectionDateByPo: metrics.storeInspectionDateByPo ?? {},
     storeInspectionStatusByPo: metrics.storeInspectionStatusByPo ?? {},
     storeReceivedQtyByPo: metrics.storeReceivedQtyByPo ?? {},

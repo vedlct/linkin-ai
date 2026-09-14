@@ -16,8 +16,37 @@ class StoreRequisitionLine extends BaseModel
 
     public $timestamps = false;
 
+    /**
+     * pending_qty is absent deliberately: the database generates it from the
+     * two figures above, and offering it here would let a caller send a value
+     * MySQL then refuses.
+     */
     protected $fillable = [
         'requisition_id', 'material_id', 'uom_id',
-        'requested_qty', 'issued_qty', 'pending_qty', 'remarks',
+        'requested_qty', 'issued_qty', 'remarks',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'requested_qty' => 'decimal:3',
+            'issued_qty' => 'decimal:3',
+            'pending_qty' => 'decimal:3',
+        ];
+    }
+
+    public function requisition()
+    {
+        return $this->belongsTo(StoreRequisition::class, 'requisition_id', 'requisition_id');
+    }
+
+    public function material()
+    {
+        return $this->belongsTo(Material::class, 'material_id', 'material_id');
+    }
+
+    public function uom()
+    {
+        return $this->belongsTo(UnitOfMeasure::class, 'uom_id', 'uom_id');
+    }
 }

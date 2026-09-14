@@ -37,6 +37,23 @@ class Buyer extends BaseModel
         return $this->hasMany(Style::class, 'buyer_id', 'buyer_id');
     }
 
+    /**
+     * The brands this buyer orders under.
+     *
+     * Bestseller is one buyer and JACK & JONES, ONLY and VERO MODA are three
+     * of theirs. The status board is cut along them.
+     */
+    public function brands()
+    {
+        return $this->hasMany(BuyerBrand::class, 'buyer_id', 'buyer_id');
+    }
+
+    /** What would be orphaned if this record were ever deleted. */
+    public function orders()
+    {
+        return $this->hasMany(PurchaseOrder::class, 'buyer_id', 'buyer_id');
+    }
+
     public function defaultScale()
     {
         return $this->belongsTo(SizeScale::class, 'default_scale_id', 'scale_id');
