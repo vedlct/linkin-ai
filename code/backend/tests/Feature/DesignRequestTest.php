@@ -77,6 +77,117 @@ class DesignRequestTest extends TestCase
         );
     }
 
+    public function test_design_hands_over_per_piece_combos_and_merchandising_saves_quantities_by_po(): void
+    {
+        $po = DB::table('purchase_orders')->where('po_id', $this->anOrder())->first();
+        $sheet = $this->postJson('/api/v1/design-requests', ['style_id' => $po->style_id], $this->as($this->merchToken))
+            ->assertCreated()->json('data.id');
+        $endpoint = "/api/v1/design-requests/{$sheet}";
+        $material = $this->aMaterial();
+        $lbs = DB::table('units_of_measure')->where('uom_code', 'LBS')->value('uom_id');
+        $line = [
+            'material_id' => $material['material_id'],
+            'uom_id' => $lbs,
+            'yarn_colour_name' => 'Silver Mink',
+            'yarn_colour_code' => 'A',
+            'yarn_composition' => '60% Cotton / 40% Polyester',
+            'consumption_per_unit' => 0.25,
+            'wastage_pct' => 10,
+        ];
+        $design = [
+            'sheet_details' => ['gauge_ply' => '7GG / 3 ply', 'size_ratio' => 'XS / XXL'],
+            'lines' => [
+                $line + ['combo_name' => 'Combo A'],
+                $line + ['combo_name' => 'Combo B'],
+                array_replace($line, [
+                    'combo_name' => 'Combo A', 'yarn_colour_code' => 'B',
+                    'consumption_per_unit' => 0.00012, 'wastage_pct' => 3,
+                ]),
+            ],
+        ];
+
+        $saved = $this->putJson("{$endpoint}/lines", $design, $this->as($this->designToken))
+            ->assertOk()
+            ->assertJsonPath('data.sheet_details.gauge_ply', '7GG / 3 ply')
+            ->assertJsonPath('data.lines.0.quantity_key', 'combo:combo a')
+            ->assertJsonPath('data.lines.0.yarn_colour_name', 'Silver Mink');
+        $this->assertEquals(0.25, $saved->json('data.lines.0.consumption_per_unit'));
+        $this->assertEquals(0.275, $saved->json('data.lines.0.gross_per_unit'));
+        $firstLine = $saved->json('data.lines.0.id');
+
+        $this->postJson("{$endpoint}/submit", [], $this->as($this->designToken))
+            ->assertOk()->assertJsonPath('data.status', 'Submitted');
+        $this->putJson("{$endpoint}/lines", $design, $this->as($this->designToken))->assertUnprocessable();
+
+        $quote = [
+            'po_number' => $po->po_number,
+            'quantities' => ['combo:combo a' => 1071, 'combo:combo b' => 302],
+            'suppliers' => [(string) $firstLine => 'Sample supplier'],
+        ];
+        $this->putJson("{$endpoint}/breakdowns", $quote, $this->as($this->designToken))->assertForbidden();
+        $yarn = "/api/v1/merchandise/yarn/requirement/{$po->po_id}";
+        $this->getJson($yarn, $this->as($this->merchToken))->assertOk()->assertJsonPath('data.blocked', 'no_breakdown');
+
+        $partial = array_replace($quote, ['quantities' => ['combo:combo a' => 1071]]);
+        $this->putJson("{$endpoint}/breakdowns", $partial, $this->as($this->merchToken))->assertOk();
+        $this->getJson($yarn, $this->as($this->merchToken))->assertOk()->assertJsonPath('data.blocked', 'no_breakdown');
+        $this->putJson("{$endpoint}/breakdowns", $quote, $this->as($this->merchToken))
+            ->assertOk()->assertJsonPath('data.quantities.combo:combo a', 1071);
+        $other = array_replace($quote, ['po_number' => 'QUOTE-'.$this->unique(), 'quantities' => ['combo:combo a' => 25]]);
+        $this->putJson("{$endpoint}/breakdowns", $other, $this->as($this->merchToken))->assertOk();
+        $this->getJson("{$endpoint}/breakdowns", $this->as($this->merchToken))->assertOk()->assertJsonCount(2, 'data');
+
+        $need = $this->getJson($yarn, $this->as($this->merchToken))
+            ->assertOk()->assertJsonPath('data.blocked', null)->assertJsonCount(2, 'data.lines');
+        $lines = collect($need->json('data.lines'))->keyBy('colour');
+        $this->assertEquals(round((1071 + 302) * 0.25 * 1.10 * 0.45359237, 3), $lines['Silver Mink (A)']['required_qty']);
+        $this->assertEquals(round(1071 * 0.00012 * 1.03 * 0.45359237, 3), $lines['Silver Mink (B)']['required_qty']);
+        $this->getJson($endpoint, $this->as($this->merchToken))->assertOk()->assertJsonPath('data.lines.0.consumption_per_unit', 0.25);
+
+        $this->postJson("{$endpoint}/approve", [], $this->as($this->merchToken))->assertOk();
+        $revision = $this->postJson("{$endpoint}/revise", ['reason' => 'Update yarn specs.'], $this->as($this->merchToken))
+            ->assertCreated()->assertJsonPath('data.sheet_details.gauge_ply', '7GG / 3 ply')->json('data');
+        $newLine = $revision['lines'][0]['id'];
+        $this->assertNotSame($firstLine, $newLine);
+        $newBreakdown = $this->getJson("/api/v1/design-requests/{$revision['id']}/breakdowns", $this->as($this->merchToken))
+            ->assertOk()->assertJsonCount(2, 'data')->json('data');
+        $savedPo = collect($newBreakdown)->firstWhere('po_number', $po->po_number);
+        $this->assertSame(1071, $savedPo['quantities']['combo:combo a']);
+        $this->assertSame('Sample supplier', $savedPo['suppliers'][$newLine]);
+    }
+
+    public function test_merchandising_can_request_sheets_for_several_styles_and_add_a_new_style(): void
+    {
+        $buyer = $this->makeBuyer();
+        $existing = [$this->makeStyle($buyer), $this->makeStyle($buyer)];
+        $new = 'TDESIGN-'.$this->unique();
+        $payload = [
+            'style_ids' => $existing,
+            'new_style_numbers' => [strtolower($new), $new],
+            'buyer_id' => $buyer,
+            'remarks' => 'Refer to the new sample.',
+        ];
+
+        $this->postJson('/api/v1/design-requests/styles', $payload, $this->as($this->merchToken))
+            ->assertOk()
+            ->assertJsonCount(3, 'data.created')
+            ->assertJsonPath('data.already_requested', []);
+
+        $style = DB::table('styles')->where('style_no', $new)->first();
+        $this->assertNotNull($style);
+        $this->assertEquals($buyer, $style->buyer_id);
+        $this->assertEquals(1, $style->company_id);
+        $ids = [...$existing, $style->style_id];
+        $this->assertEquals(3, DB::table('design_consumption_requests')->whereIn('style_id', $ids)
+            ->whereNull('po_id')->where('status', 'Draft')->where('remarks', $payload['remarks'])->count());
+
+        $this->postJson('/api/v1/design-requests/styles', $payload, $this->as($this->merchToken))
+            ->assertOk()
+            ->assertJsonPath('data.created', [])
+            ->assertJsonCount(3, 'data.already_requested');
+        $this->assertEquals(3, DB::table('design_consumption_requests')->whereIn('style_id', $ids)->count());
+    }
+
     public function test_design_cannot_raise_its_own_request(): void
     {
         $response = $this->postJson(

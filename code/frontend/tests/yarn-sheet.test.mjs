@@ -1,0 +1,46 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+
+import {
+  breakdownWeights,
+  sumBreakdownPieces,
+} from "../src/pages/design/yarn-sheet-math.ts"
+
+test("converts a per-piece weight to pounds and extends it by actual PO pieces", () => {
+  const weights = breakdownWeights(2.48 / 12, 0.45359237, 10, 1071)
+  assert.equal(weights.dozen.toFixed(2), "2.48")
+  assert.equal(weights.net.toFixed(2), "221.34")
+  assert.equal(weights.gross.toFixed(2), "243.47")
+  assert.equal(breakdownWeights(2.48, null, 10, 1071), null)
+})
+
+test("counts each combo once and withholds the total for overlapping legacy scopes", () => {
+  assert.equal(
+    sumBreakdownPieces(["combo:red", "combo:red", "combo:blue"], {
+      "combo:red": 1071,
+      "combo:blue": 500,
+    }),
+    1571
+  )
+  assert.equal(
+    sumBreakdownPieces(["legacy:2:8", "legacy:2:9"], {
+      "legacy:2:8": 100,
+      "legacy:2:9": 120,
+    }),
+    220
+  )
+  assert.equal(
+    sumBreakdownPieces(["legacy:2:", "legacy::8"], {
+      "legacy:2:": 100,
+      "legacy::8": 120,
+    }),
+    null
+  )
+  assert.equal(
+    sumBreakdownPieces(["legacy::", "combo:red"], {
+      "legacy::": 50,
+      "combo:red": 50,
+    }),
+    null
+  )
+})

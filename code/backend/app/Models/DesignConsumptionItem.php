@@ -32,6 +32,7 @@ class DesignConsumptionItem extends BaseModel
      */
     protected $fillable = [
         'request_id', 'material_id', 'colour_id', 'size_id', 'uom_id', 'yarn_count',
+        'combo_name', 'yarn_colour_name', 'yarn_colour_code', 'yarn_composition',
         'consumption_per_unit', 'wastage_pct', 'remarks',
     ];
 

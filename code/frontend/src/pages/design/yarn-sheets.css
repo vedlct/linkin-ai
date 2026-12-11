@@ -1,0 +1,79 @@
+.yarn-sheet {
+  --sheet-rule: color-mix(in oklab, var(--foreground) 28%, var(--background));
+  --sheet-heading: color-mix(in oklab, var(--primary) 10%, var(--background));
+  --sheet-total: color-mix(in oklab, var(--primary) 6%, var(--background));
+  color: var(--foreground);
+  font-size: 0.8125rem;
+}
+
+.yarn-sheet-title {
+  border: 1px solid var(--sheet-rule);
+  background: var(--sheet-heading);
+  padding: 0.5rem 0.75rem;
+  text-align: center;
+  font-weight: 700;
+  font-size: 1.0625rem;
+}
+
+.yarn-sheet-header {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  border-left: 1px solid var(--sheet-rule);
+}
+
+.yarn-sheet-meta {
+  display: flex;
+  min-height: 2.25rem;
+  align-items: center;
+  gap: 0.625rem;
+  border-right: 1px solid var(--sheet-rule);
+  border-bottom: 1px solid var(--sheet-rule);
+  padding: 0.25rem 0.625rem;
+}
+
+.yarn-sheet-meta > :first-child {
+  flex: none;
+  font-weight: 600;
+}
+
+.yarn-sheet-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.yarn-sheet-grid th,
+.yarn-sheet-grid td {
+  border: 1px solid var(--sheet-rule);
+  padding: 0.375rem 0.5rem;
+  vertical-align: middle;
+}
+
+.yarn-sheet-grid thead {
+  background: var(--sheet-heading);
+  text-align: left;
+}
+
+.yarn-sheet-group,
+.yarn-sheet-total {
+  background: var(--sheet-total);
+}
+
+.yarn-sheet-control {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 0.25rem;
+  background: var(--background);
+  padding: 0.25rem 0.375rem;
+  line-height: 1.25rem;
+}
+
+.yarn-sheet-control:is(:hover, :focus) {
+  border-color: var(--ring);
+  outline: none;
+}
+
+.yarn-sheet-control:disabled {
+  opacity: 0.65;
+}

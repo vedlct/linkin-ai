@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\DesignConsumptionItem;
 use App\Models\DesignConsumptionRequest;
 use App\Services\DesignRequestService;
+use App\Services\YarnConsumptionSheet;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -44,7 +45,7 @@ class DesignRequestController extends Controller
                 'items.material:material_id,material_code,material_name,material_category',
                 'items.colour:colour_id,colour_name',
                 'items.size:size_id,size_label',
-                'items.uom:uom_id,uom_code',
+                'items.uom:uom_id,uom_code,uom_family,factor_to_base',
                 'requestedBy:user_id,full_name',
                 'preparedBy:user_id,full_name',
                 'approvedBy:user_id,full_name',
@@ -78,7 +79,7 @@ class DesignRequestController extends Controller
                 'items.material:material_id,material_code,material_name,material_category',
                 'items.colour:colour_id,colour_name',
                 'items.size:size_id,size_label',
-                'items.uom:uom_id,uom_code',
+                'items.uom:uom_id,uom_code,uom_family,factor_to_base',
                 'requestedBy:user_id,full_name',
                 'preparedBy:user_id,full_name',
                 'approvedBy:user_id,full_name',
@@ -120,16 +121,44 @@ class DesignRequestController extends Controller
         return ApiResponse::created($this->row($raised->load(['style', 'style.buyer', 'order', 'items'])));
     }
 
+    public function storeForStyles(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'style_ids' => ['required_without:new_style_numbers', 'array', 'min:1'],
+            'style_ids.*' => ['required', 'integer'],
+            'new_style_numbers' => ['required_without:style_ids', 'array', 'min:1'],
+            'new_style_numbers.*' => ['required', 'string', 'max:60'],
+            'buyer_id' => ['required_with:new_style_numbers', 'nullable', 'integer'],
+            'remarks' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        return ApiResponse::ok($this->requests->raiseForStyles(
+            $input['style_ids'] ?? [],
+            $input['new_style_numbers'] ?? [],
+            isset($input['buyer_id']) ? (int) $input['buyer_id'] : null,
+            $input['remarks'] ?? null,
+        ));
+    }
+
     public function replaceLines(Request $request, int $id): JsonResponse
     {
         $input = $request->validate([
+            'sheet_details' => ['sometimes', 'array:gauge_ply,yarn_type,size_ratio,sheet_date'],
+            'sheet_details.gauge_ply' => ['nullable', 'string', 'max:120'],
+            'sheet_details.yarn_type' => ['nullable', 'string', 'max:255'],
+            'sheet_details.size_ratio' => ['nullable', 'string', 'max:255'],
+            'sheet_details.sheet_date' => ['nullable', 'date_format:Y-m-d'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.material_id' => ['required', 'integer'],
             'lines.*.uom_id' => ['required', 'integer'],
             'lines.*.consumption_per_unit' => ['required', 'numeric'],
             'lines.*.colour_id' => ['nullable', 'integer'],
             'lines.*.size_id' => ['nullable', 'integer'],
-            'lines.*.wastage_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'lines.*.combo_name' => ['nullable', 'string', 'max:100'],
+            'lines.*.yarn_colour_name' => ['nullable', 'string', 'max:120'],
+            'lines.*.yarn_colour_code' => ['nullable', 'string', 'max:80'],
+            'lines.*.yarn_composition' => ['nullable', 'string', 'max:255'],
+            'lines.*.wastage_pct' => ['nullable', 'numeric'],
             'lines.*.yarn_count' => ['nullable', 'string', 'max:40'],
             'lines.*.remarks' => ['nullable', 'string', 'max:255'],
         ]);
@@ -137,8 +166,37 @@ class DesignRequestController extends Controller
         $consumptionRequest = DesignConsumptionRequest::query()->findOrFail($id);
 
         return ApiResponse::ok(
-            $this->row($this->requests->replaceLines($consumptionRequest, $input['lines']))
+            $this->row($this->requests->replaceLines($consumptionRequest, $input['lines'], $input['sheet_details'] ?? null))
         );
+    }
+
+    public function breakdowns(int $id): JsonResponse
+    {
+        $request = DesignConsumptionRequest::query()->findOrFail($id);
+
+        return ApiResponse::ok(YarnConsumptionSheet::breakdowns((int) $request->getKey()));
+    }
+
+    public function saveBreakdown(Request $request, int $id): JsonResponse
+    {
+        $input = $request->validate([
+            'po_number' => ['present', 'nullable', 'string', 'max:40'],
+            'calculation_date' => ['nullable', 'date_format:Y-m-d'],
+            'quantities' => ['present', 'array'],
+            'quantities.*' => ['required', 'integer', 'min:0'],
+            'suppliers' => ['sometimes', 'array'],
+            'suppliers.*' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $consumptionRequest = DesignConsumptionRequest::query()->findOrFail($id);
+
+        return ApiResponse::ok($this->requests->saveBreakdown(
+            $consumptionRequest,
+            trim($input['po_number'] ?? ''),
+            $input['calculation_date'] ?? null,
+            $input['quantities'],
+            $input['suppliers'] ?? [],
+        ));
     }
 
     public function submit(int $id): JsonResponse
@@ -211,7 +269,8 @@ class DesignRequestController extends Controller
             'approved_at' => $r->approved_at?->toIso8601String(),
             'rejection_reason' => $r->rejection_reason,
             'remarks' => $r->remarks,
-            'lines' => $r->items->map(fn (DesignConsumptionItem $item) => [
+            'sheet_details' => $r->sheet_details === null ? null : (object) $r->sheet_details,
+            'lines' => $r->items->sortBy('item_id')->map(fn (DesignConsumptionItem $item) => [
                 'id' => $item->item_id,
                 'material_id' => $item->material_id,
                 'material' => $item->material?->material_name,
@@ -223,6 +282,12 @@ class DesignRequestController extends Controller
                 'size_id' => $item->size_id,
                 'uom' => $item->uom?->uom_code,
                 'uom_id' => $item->uom_id,
+                'weight_to_kg' => $item->uom?->uom_family === 'weight' ? (float) $item->uom->factor_to_base : null,
+                'combo_name' => $item->combo_name,
+                'yarn_colour_name' => $item->yarn_colour_name,
+                'yarn_colour_code' => $item->yarn_colour_code,
+                'yarn_composition' => $item->yarn_composition,
+                'quantity_key' => YarnConsumptionSheet::quantityKey($item->combo_name, $item->colour_id, $item->size_id),
                 'yarn_count' => $item->yarn_count,
                 'consumption_per_unit' => (float) $item->consumption_per_unit,
                 'wastage_pct' => (float) $item->wastage_pct,
@@ -231,7 +296,8 @@ class DesignRequestController extends Controller
                 'gross_per_unit' => (float) $item->gross_per_unit,
                 // What the whole order comes to at this figure, which is the
                 // number sourcing actually buys against.
-                'order_total' => $r->isForStyle() ? null : round((float) $item->gross_per_unit * $orderQty, 3),
+                'order_total' => $r->isForStyle() || $item->combo_name !== null
+                    ? null : round((float) $item->gross_per_unit * $orderQty, 3),
                 'remarks' => $item->remarks,
             ])->values(),
         ];
@@ -257,4 +323,5 @@ class DesignRequestController extends Controller
 
         return $row;
     }
+
 }

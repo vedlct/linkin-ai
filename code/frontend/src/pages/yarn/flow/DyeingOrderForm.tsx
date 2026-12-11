@@ -39,6 +39,7 @@ type Group = Requirement & { qty: string[] }
 const blockedText: Record<NonNullable<Requirement["blocked"]>, string> = {
   not_confirmed: "The buyer has not confirmed the order quantity yet.",
   no_consumption: "Design has not returned the sample consumption yet.",
+  no_breakdown: "Save the combo quantities for this PO in Consumption sheets first.",
   no_yarn: "Design's consumption sheet has no yarn line.",
 }
 
@@ -137,7 +138,7 @@ export function DyeingOrderForm({ onDone }: { onDone?: () => void }) {
           <Button type="button" variant="outline" disabled={adding || !poText.trim() || !orders.data} onClick={() => void addOrder()}>
             <Plus className="size-4" /> {adding ? "Reading…" : orders.data ? "Add order" : "Loading orders…"}
           </Button>
-          <p className="text-xs text-muted-foreground sm:pb-2.5">Required = sample consumption × confirmed order qty, per composition and colour.</p>
+          <p className="text-xs text-muted-foreground sm:pb-2.5">Requirements use the saved PO breakdown for combo sheets and the confirmed order quantity for other sheets.</p>
         </div>
 
         {groups.length === 0 ? (
@@ -147,7 +148,7 @@ export function DyeingOrderForm({ onDone }: { onDone?: () => void }) {
             <div key={g.po_id} className="overflow-hidden rounded-xl border border-border">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-muted/60 px-3 py-2 text-sm">
                 <span className="font-semibold">{g.po_no}</span>
-                <span className="text-muted-foreground">{[g.style, g.buyer].filter(Boolean).join(" · ")} · confirmed {kg(g.confirmed_qty)} pcs</span>
+                <span className="text-muted-foreground">{[g.style, g.buyer].filter(Boolean).join(" · ")} · {g.calculation_qty == null ? `confirmed ${kg(g.confirmed_qty)} pcs` : `breakdown ${kg(g.calculation_qty)} pcs`}</span>
                 {g.design ? <span className={cn(chip, g.design === "Approved" ? tone.emerald : g.design === "Submitted" ? tone.sky : tone.slate)}>Design consumption · {g.design}</span> : null}
                 <button type="button" aria-label={`Remove ${g.po_no}`} className="ml-auto grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-background" onClick={() => setGroups((all) => all.filter((x) => x.po_id !== g.po_id))}>
                   <X className="size-4" />
@@ -156,7 +157,7 @@ export function DyeingOrderForm({ onDone }: { onDone?: () => void }) {
               {g.blocked ? (
                 <p className="px-3 py-3 text-sm text-amber-800 dark:text-amber-200">
                   {blockedText[g.blocked]}{" "}
-                  {g.blocked === "no_consumption" || g.blocked === "no_yarn" ? <Link className="underline" to="/merchandise/consumption">Consumption sheets</Link> : null}
+                  {g.blocked !== "not_confirmed" ? <Link className="underline" to="/merchandise/consumption">Consumption sheets</Link> : null}
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -165,8 +166,8 @@ export function DyeingOrderForm({ onDone }: { onDone?: () => void }) {
                       <tr className="border-b border-border">
                         <th className={th}>Composition</th>
                         <th className={th}>Colour</th>
-                        <th className={cn(th, "text-right")}>Sample cons./pc</th>
-                        <th className={cn(th, "text-right")}>Confirmed pcs</th>
+                        <th className={cn(th, "text-right")}>{g.calculation_qty == null ? "Sample cons./pc" : "Gross cons./pc"}</th>
+                        <th className={cn(th, "text-right")}>{g.calculation_qty == null ? "Confirmed pcs" : "Breakdown pcs"}</th>
                         <th className={cn(th, "text-right")}>Required (KG)</th>
                         <th className={cn(th, "text-right")}>Already ordered</th>
                         <th className={cn(th, "text-right")}>Order now (KG)</th>

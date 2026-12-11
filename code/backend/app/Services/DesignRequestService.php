@@ -3,12 +3,17 @@
 namespace App\Services;
 
 use App\Exceptions\DomainRuleException;
+use App\Models\Colour;
 use App\Models\DesignConsumptionRequest;
+use App\Models\Material;
 use App\Models\PurchaseOrder;
+use App\Models\Size;
 use App\Models\Style;
+use App\Models\UnitOfMeasure;
 use App\Support\ActingContext;
 use App\Support\Notify;
 use Illuminate\Database\QueryException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -30,6 +35,8 @@ use Illuminate\Support\Facades\DB;
  */
 class DesignRequestService
 {
+    public function __construct(private readonly MasterDataService $master) {}
+
     /**
      * Merchandising asks for a sheet.
      *
@@ -110,29 +117,78 @@ class DesignRequestService
      */
     public function raiseForStyle(int $styleId, ?string $remarks = null): DesignConsumptionRequest
     {
-        $style = Style::query()->find($styleId);
+        return DB::transaction(function () use ($styleId, $remarks) {
+            $style = Style::query()->lockForUpdate()->find($styleId);
+            if (! $style) {
+                throw new DomainRuleException('No such style.', 'not_found', 404);
+            }
 
-        if (! $style) {
-            throw new DomainRuleException('No such style.', 'not_found', 404);
-        }
+            $existing = $this->styleSheet($styleId, lock: true);
+            if ($existing) {
+                throw new DomainRuleException(
+                    $existing->status === 'Approved'
+                        ? 'This style already has an approved consumption sheet. Ask Design to revise it '
+                          .'rather than raising a second request.'
+                        : "A consumption sheet for this style is already {$existing->state()}.",
+                    'request_exists',
+                    409
+                );
+            }
 
-        $existing = $this->styleSheet($styleId);
+            return $this->createStyleRequest($style, $remarks);
+        }, 3);
+    }
 
-        if ($existing) {
-            throw new DomainRuleException(
-                $existing->status === 'Approved'
-                    ? 'This style already has an approved consumption sheet. Ask Design to revise it '
-                      .'rather than raising a second request.'
-                    : "A consumption sheet for this style is already {$existing->state()}.",
-                'request_exists',
-                409
-            );
-        }
+    public function raiseForStyles(array $styleIds, array $newNumbers, ?int $buyerId, ?string $remarks): array
+    {
+        return DB::transaction(function () use ($styleIds, $newNumbers, $buyerId, $remarks) {
+            $numbers = array_unique(array_map(fn (string $number) => strtoupper(trim($number)), $newNumbers));
+            sort($numbers, SORT_STRING);
+            foreach ($numbers as $number) {
+                $style = Style::query()->where('style_no', $number)->first();
+                if ($style === null) {
+                    try {
+                        $style = $this->master->createStyle([
+                            'style_no' => $number,
+                            'style_name' => $number,
+                            'buyer_id' => $buyerId,
+                        ]);
+                    } catch (UniqueConstraintViolationException $error) {
+                        throw new DomainRuleException("Style {$number} is already in use. Refresh the style list before adding it again.", 'code_exists', 409, $error);
+                    }
+                }
+                if ((int) $style->buyer_id !== $buyerId) {
+                    throw new DomainRuleException("Style {$number} already exists. Choose it from the style list.", 'code_exists', 409);
+                }
+                $styleIds[] = $style->getKey();
+            }
 
+            $ids = array_unique(array_map('intval', $styleIds));
+            $styles = Style::query()->whereKey($ids)->orderBy('style_id')->lockForUpdate()->get();
+            if ($styles->count() !== count($ids)) {
+                throw new DomainRuleException('One or more selected styles are no longer available.', 'not_found', 404);
+            }
+
+            $result = ['created' => [], 'already_requested' => []];
+            foreach ($styles as $style) {
+                if ($this->styleSheet((int) $style->getKey(), lock: true)) {
+                    $result['already_requested'][] = $style->style_no;
+                    continue;
+                }
+                $this->createStyleRequest($style, $remarks);
+                $result['created'][] = $style->style_no;
+            }
+
+            return $result;
+        }, 3);
+    }
+
+    private function createStyleRequest(Style $style, ?string $remarks): DesignConsumptionRequest
+    {
         $request = new DesignConsumptionRequest;
         $request->fill([
             'po_id' => null,
-            'style_id' => $styleId,
+            'style_id' => $style->getKey(),
             'company_id' => ActingContext::companyId(),
             'revision_no' => 1,
             'is_current' => true,
@@ -151,12 +207,13 @@ class DesignRequestService
     }
 
     /** The style's own current sheet — the one asked for without an order. */
-    public function styleSheet(int $styleId): ?DesignConsumptionRequest
+    public function styleSheet(int $styleId, bool $lock = false): ?DesignConsumptionRequest
     {
         return DesignConsumptionRequest::query()
             ->whereNull('po_id')
             ->where('style_id', $styleId)
             ->current()
+            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
     }
 
@@ -220,15 +277,17 @@ class DesignRequestService
      *
      * @return \Illuminate\Support\Collection<int, PurchaseOrder>
      */
-    private function ordersOf(DesignConsumptionRequest $request): \Illuminate\Support\Collection
+    private function ordersOf(DesignConsumptionRequest $request, ?string $poNumber = null): \Illuminate\Support\Collection
     {
+        $orders = PurchaseOrder::query()->withoutCompanyScope()
+            ->when($poNumber !== null, fn ($query) => $query->where('po_number', $poNumber));
         if (! $request->isForStyle()) {
-            $order = PurchaseOrder::query()->withoutCompanyScope()->find($request->po_id);
+            $order = $orders->find($request->po_id);
 
             return $order ? collect([$order]) : collect();
         }
 
-        return PurchaseOrder::query()->withoutCompanyScope()
+        return $orders
             ->where('company_id', $request->company_id)
             ->where('style_id', $request->style_id)
             ->whereNotIn('po_id', DB::table('design_consumption_requests')
@@ -280,38 +339,54 @@ class DesignRequestService
 
     private function totalOne(DesignConsumptionRequest $request, int $poId): void
     {
-        $order = DB::table('purchase_orders')->where('po_id', $poId)->first(['po_id', 'order_qty']);
+        $order = DB::table('purchase_orders')->where('po_id', $poId)->first(['po_id', 'po_number', 'order_qty']);
 
         if ($order === null) {
             return;
         }
 
-        $pieces = DB::table('po_items')->where('po_id', $order->po_id)->get(['colour_id', 'size_id', 'order_qty']);
-
         $lines = DB::table('design_consumption_items as i')
             ->join('materials as m', 'm.material_id', '=', 'i.material_id')
             ->join('units_of_measure as u', 'u.uom_id', '=', 'i.uom_id')
             ->where('i.request_id', $request->getKey())
-            ->get(['i.colour_id', 'i.size_id', 'i.gross_per_unit', 'm.material_category', 'u.uom_code']);
+            ->get(['i.colour_id', 'i.size_id', 'i.combo_name', 'i.consumption_per_unit', 'i.wastage_pct', 'i.gross_per_unit', 'm.material_category', 'u.uom_code', 'u.uom_family', 'u.factor_to_base']);
+
+        $hasCombos = $lines->contains(fn ($line) => $line->combo_name !== null);
+        $quantities = $hasCombos ? YarnConsumptionSheet::quantitiesFor((int) $request->getKey(), $order->po_number) : null;
+        if ($hasCombos && ! YarnConsumptionSheet::hasCompleteComboQuantities($lines, $quantities)) {
+            return;
+        }
+        $pieces = $hasCombos ? collect() : DB::table('po_items')->where('po_id', $order->po_id)
+            ->get(['colour_id', 'size_id', 'order_qty']);
 
         $toKg = ['KG' => 1.0, 'GM' => 0.001, 'LBS' => 0.45359237];
         $totals = ['Yarn' => null, 'Fabric' => null, 'Accessory' => null];
 
         foreach ($lines as $line) {
-            $qty = $pieces->isEmpty()
-                ? (float) $order->order_qty
-                : (float) $pieces
-                    ->filter(fn ($p) => ($line->colour_id === null || (int) $p->colour_id === (int) $line->colour_id)
-                        && ($line->size_id === null || (int) $p->size_id === (int) $line->size_id))
-                    ->sum('order_qty');
+            if ($hasCombos) {
+                $key = YarnConsumptionSheet::quantityKey($line->combo_name, $line->colour_id, $line->size_id);
+                $qty = $quantities[$key] ?? 0;
+            } else {
+                $qty = $pieces->isEmpty()
+                    ? (float) $order->order_qty
+                    : (float) $pieces
+                        ->filter(fn ($p) => ($line->colour_id === null || (int) $p->colour_id === (int) $line->colour_id)
+                            && ($line->size_id === null || (int) $p->size_id === (int) $line->size_id))
+                        ->sum('order_qty');
+            }
 
-            $amount = (float) $line->gross_per_unit * $qty;
+            $amount = $hasCombos
+                ? (float) $line->consumption_per_unit * $qty * (1 + (float) $line->wastage_pct / 100)
+                : (float) $line->gross_per_unit * $qty;
 
             if ($line->material_category === 'Yarn' || $line->material_category === 'Fabric') {
-                if (! isset($toKg[$line->uom_code])) {
+                $factor = $hasCombos
+                    ? ($line->uom_family === 'weight' ? (float) $line->factor_to_base : null)
+                    : ($toKg[$line->uom_code] ?? null);
+                if ($factor === null) {
                     continue;
                 }
-                $amount *= $toKg[$line->uom_code];
+                $amount *= $factor;
             } elseif ($line->material_category === 'Packaging') {
                 $line->material_category = 'Accessory';
             }
@@ -324,6 +399,41 @@ class DesignRequestService
             'total_fabric_kg' => $totals['Fabric'] === null ? null : round($totals['Fabric'], 3),
             'total_accessories_qty' => $totals['Accessory'] === null ? null : round($totals['Accessory'], 3),
         ], fn ($v) => $v !== null));
+    }
+
+    public function saveBreakdown(
+        DesignConsumptionRequest $request,
+        string $poNumber,
+        ?string $calculationDate,
+        array $quantities,
+        array $suppliers,
+    ): array {
+        return DB::transaction(function () use ($request, $poNumber, $calculationDate, $quantities, $suppliers) {
+            $request = $this->lockCurrent($request);
+            if (! in_array($request->status, ['Submitted', 'Approved'], true)) {
+                throw new DomainRuleException('Design must hand over the consumption sheet before quantities can be saved.', 'not_submitted');
+            }
+
+            $order = $poNumber === '' ? null : $this->ordersOf($request, $poNumber)->first();
+            $breakdown = YarnConsumptionSheet::saveBreakdown(
+                $request, $order?->po_number ?? $poNumber, $calculationDate, $quantities, $suppliers,
+            );
+            if ($order !== null) {
+                $this->totalOne($request, (int) $order->getKey());
+            }
+
+            return $breakdown;
+        }, 3);
+    }
+
+    private function lockCurrent(DesignConsumptionRequest $request): DesignConsumptionRequest
+    {
+        $request = DesignConsumptionRequest::query()->lockForUpdate()->findOrFail($request->getKey());
+        if (! $request->is_current) {
+            throw new DomainRuleException('This revision has been superseded. Open the current consumption sheet.', 'superseded', 409);
+        }
+
+        return $request;
     }
 
     private function statusOf(PurchaseOrder $order): ?string
@@ -345,19 +455,11 @@ class DesignRequestService
      * document, and patching one line of a submitted sheet would leave nobody
      * sure what was actually approved.
      *
-     * An approved sheet is not edited. Correcting one means a revision, which
-     * keeps what sourcing already bought against.
+     * A sheet is editable until Design hands it over or after Merchandising
+     * returns it. Approved corrections go in a new revision.
      */
-    public function replaceLines(DesignConsumptionRequest $request, array $lines): DesignConsumptionRequest
+    public function replaceLines(DesignConsumptionRequest $request, array $lines, ?array $sheetDetails = null): DesignConsumptionRequest
     {
-        if ($request->status === 'Approved') {
-            throw new DomainRuleException(
-                'This sheet has been approved and material may already have been bought against '
-                .'it. Revise it instead — the approved figures stay on the record.',
-                'already_approved'
-            );
-        }
-
         if ($lines === []) {
             throw new DomainRuleException(
                 'A consumption sheet with no lines says a garment takes nothing.',
@@ -365,25 +467,30 @@ class DesignRequestService
             );
         }
 
-        $this->assertNoDuplicates($lines);
+        return DB::transaction(function () use ($request, $lines, $sheetDetails) {
+            $request = $this->lockCurrent($request);
+            if ($request->status === 'Approved') {
+                throw new DomainRuleException('This sheet has been approved. Create a revision to correct it.', 'already_approved');
+            }
+            if ($request->status === 'Submitted') {
+                throw new DomainRuleException('Merchandising must send this sheet back before Design can edit it.', 'already_submitted');
+            }
+            $this->assertValidLines($lines);
 
-        DB::transaction(function () use ($request, $lines) {
+            $previousItems = $request->items()->get();
             $request->items()->delete();
 
             foreach ($lines as $line) {
-                if ((float) $line['consumption_per_unit'] <= 0) {
-                    throw new DomainRuleException(
-                        'A material a garment takes none of does not belong on the sheet.',
-                        'invalid_consumption'
-                    );
-                }
-
                 $request->items()->create([
                     'material_id' => $line['material_id'],
                     'colour_id' => $line['colour_id'] ?? null,
                     'size_id' => $line['size_id'] ?? null,
                     'uom_id' => $line['uom_id'],
                     'yarn_count' => isset($line['yarn_count']) && trim((string) $line['yarn_count']) !== '' ? trim((string) $line['yarn_count']) : null,
+                    'combo_name' => $this->trimmed($line['combo_name'] ?? null),
+                    'yarn_colour_name' => $this->trimmed($line['yarn_colour_name'] ?? null),
+                    'yarn_colour_code' => $this->trimmed($line['yarn_colour_code'] ?? null),
+                    'yarn_composition' => $this->trimmed($line['yarn_composition'] ?? null),
                     'consumption_per_unit' => $line['consumption_per_unit'],
                     'wastage_pct' => $line['wastage_pct'] ?? 0,
                     'remarks' => $line['remarks'] ?? null,
@@ -392,12 +499,28 @@ class DesignRequestService
 
             // Filling in a sheet that was sent back puts it back in play; the
             // rejection reason stays until somebody looks at it again.
-            if ($request->status === 'Rejected') {
-                $request->forceFill(['status' => 'Draft'])->save();
+            if ($previousItems->isNotEmpty()) {
+                YarnConsumptionSheet::reconcileBreakdowns($request, $previousItems);
             }
-        });
+            if ($request->status === 'Rejected') {
+                $request->status = 'Draft';
+            }
+            if ($sheetDetails !== null) {
+                $request->sheet_details = $sheetDetails;
+            }
+            if ($request->isDirty()) {
+                $request->save();
+            }
 
-        return $request->refresh();
+            return $request->refresh();
+        }, 3);
+    }
+
+    private function trimmed(?string $value): ?string
+    {
+        $value = trim($value ?? '');
+
+        return $value === '' ? null : $value;
     }
 
     /**
@@ -405,29 +528,28 @@ class DesignRequestService
      */
     public function submit(DesignConsumptionRequest $request): DesignConsumptionRequest
     {
-        if ($request->status === 'Submitted') {
-            throw new DomainRuleException('This sheet is already with merchandising.', 'already_submitted');
-        }
+        $request = DB::transaction(function () use ($request) {
+            $request = $this->lockCurrent($request);
+            if ($request->status === 'Submitted') {
+                throw new DomainRuleException('This sheet is already with merchandising.', 'already_submitted');
+            }
+            if ($request->status === 'Approved') {
+                throw new DomainRuleException('This sheet has already been approved.', 'already_approved');
+            }
+            if (! $request->items()->exists()) {
+                throw new DomainRuleException('There is nothing on this sheet to approve.', 'lines_required');
+            }
 
-        if ($request->status === 'Approved') {
-            throw new DomainRuleException('This sheet has already been approved.', 'already_approved');
-        }
+            $request->forceFill([
+                'status' => 'Submitted',
+                'prepared_by' => ActingContext::userId(),
+                'submitted_at' => now(),
+                'rejection_reason' => null,
+            ])->save();
+            $this->totalTheOrder($request);
 
-        if ($request->items()->count() === 0) {
-            throw new DomainRuleException(
-                'There is nothing on this sheet to approve.',
-                'lines_required'
-            );
-        }
-
-        $request->forceFill([
-            'status' => 'Submitted',
-            'prepared_by' => ActingContext::userId(),
-            'submitted_at' => now(),
-            'rejection_reason' => null,
-        ])->save();
-
-        $this->totalTheOrder($request);
+            return $request;
+        }, 3);
 
         // Handing the sheet over is what completes Design; the move tells the
         // merchandiser. Where the order cannot move — it already has — they are
@@ -467,21 +589,25 @@ class DesignRequestService
      */
     public function approve(DesignConsumptionRequest $request): DesignConsumptionRequest
     {
-        if ($request->status !== 'Submitted') {
-            throw new DomainRuleException(
-                "This sheet is {$request->state()} — only a submitted sheet can be approved.",
-                'not_submitted'
-            );
-        }
+        $request = DB::transaction(function () use ($request) {
+            $request = $this->lockCurrent($request);
+            if ($request->status !== 'Submitted') {
+                throw new DomainRuleException(
+                    "This sheet is {$request->state()} — only a submitted sheet can be approved.",
+                    'not_submitted'
+                );
+            }
 
-        $request->forceFill([
-            'status' => 'Approved',
-            'approved_by' => ActingContext::userId(),
-            'approved_at' => now(),
-            'rejection_reason' => null,
-        ])->save();
+            $request->forceFill([
+                'status' => 'Approved',
+                'approved_by' => ActingContext::userId(),
+                'approved_at' => now(),
+                'rejection_reason' => null,
+            ])->save();
+            $this->totalTheOrder($request);
 
-        $this->totalTheOrder($request);
+            return $request;
+        }, 3);
 
         // The approved sheet is what Yarn buys against: the order goes to Yarn,
         // and the move tells them.
@@ -506,13 +632,6 @@ class DesignRequestService
      */
     public function reject(DesignConsumptionRequest $request, string $reason): DesignConsumptionRequest
     {
-        if ($request->status !== 'Submitted') {
-            throw new DomainRuleException(
-                "This sheet is {$request->state()} — only a submitted sheet can be sent back.",
-                'not_submitted'
-            );
-        }
-
         if (! filled($reason)) {
             throw new DomainRuleException(
                 'Say what is wrong with it. "Rejected" on its own tells Design to guess.',
@@ -520,10 +639,22 @@ class DesignRequestService
             );
         }
 
-        $request->forceFill([
-            'status' => 'Rejected',
-            'rejection_reason' => $reason,
-        ])->save();
+        $request = DB::transaction(function () use ($request, $reason) {
+            $request = $this->lockCurrent($request);
+            if ($request->status !== 'Submitted') {
+                throw new DomainRuleException(
+                    "This sheet is {$request->state()} — only a submitted sheet can be sent back.",
+                    'not_submitted'
+                );
+            }
+
+            $request->forceFill([
+                'status' => 'Rejected',
+                'rejection_reason' => $reason,
+            ])->save();
+
+            return $request;
+        }, 3);
 
         Notify::role('design_user', 'Consumption sheet sent back',
             'The consumption sheet for '.$this->labelOf($request).' was sent back: '.$reason,
@@ -541,13 +672,6 @@ class DesignRequestService
      */
     public function revise(DesignConsumptionRequest $request, string $reason): DesignConsumptionRequest
     {
-        if ($request->status !== 'Approved') {
-            throw new DomainRuleException(
-                'Only an approved sheet is revised. This one can still be corrected where it is.',
-                'not_approved'
-            );
-        }
-
         if (! filled($reason)) {
             throw new DomainRuleException(
                 'Say why the approved figures are being replaced — sourcing may have bought '
@@ -557,6 +681,14 @@ class DesignRequestService
         }
 
         return DB::transaction(function () use ($request, $reason) {
+            $request = $this->lockCurrent($request);
+            if ($request->status !== 'Approved') {
+                throw new DomainRuleException(
+                    'Only an approved sheet is revised. This one can still be corrected where it is.',
+                    'not_approved'
+                );
+            }
+
             // The approved revision stops being current but stays exactly as it
             // was: it is what somebody bought against.
             $request->forceFill(['is_current' => false])->save();
@@ -572,50 +704,99 @@ class DesignRequestService
                 'requested_by' => ActingContext::userId(),
                 'requested_at' => now(),
                 'remarks' => $reason,
+                'sheet_details' => $request->sheet_details,
             ]);
             $revision->save();
 
-            foreach ($request->items as $item) {
+            $previousItems = $request->items()->orderBy('item_id')->get();
+            foreach ($previousItems as $item) {
                 $revision->items()->create([
                     'material_id' => $item->material_id,
                     'colour_id' => $item->colour_id,
                     'size_id' => $item->size_id,
                     'uom_id' => $item->uom_id,
                     'yarn_count' => $item->yarn_count,
+                    'combo_name' => $item->combo_name,
+                    'yarn_colour_name' => $item->yarn_colour_name,
+                    'yarn_colour_code' => $item->yarn_colour_code,
+                    'yarn_composition' => $item->yarn_composition,
                     'consumption_per_unit' => $item->consumption_per_unit,
                     'wastage_pct' => $item->wastage_pct,
                     'remarks' => $item->remarks,
                 ]);
             }
+            YarnConsumptionSheet::reconcileBreakdowns($revision, $previousItems, (int) $request->getKey());
 
             return $revision->refresh();
-        });
+        }, 3);
     }
 
-    /**
-     * One material, one colour, one size, one line.
-     *
-     * The table's unique index says the same thing; checking here means the
-     * refusal names the problem rather than arriving as a constraint violation
-     * half way through a replace.
-     */
-    private function assertNoDuplicates(array $lines): void
+    private function assertValidLines(array $lines): void
     {
-        $keys = array_map(
-            fn ($line) => implode('|', [
-                $line['material_id'] ?? '',
-                $line['colour_id'] ?? '',
-                $line['size_id'] ?? '',
-            ]),
-            $lines
-        );
+        $hasCombo = array_map(fn ($line) => $this->trimmed($line['combo_name'] ?? null) !== null, $lines);
+        if (in_array(true, $hasCombo, true) && in_array(false, $hasCombo, true)) {
+            throw new DomainRuleException('Enter a combo on every line of a combo sheet.', 'mixed_quantity_groups');
+        }
 
+        $keys = array_map(YarnConsumptionSheet::lineIdentity(...), $lines);
         if (count($keys) !== count(array_unique($keys))) {
-            throw new DomainRuleException(
-                'The same material appears twice for the same colour and size. Put it on one line '
-                .'— two would be added together by everything downstream.',
-                'duplicate_line'
+            throw new DomainRuleException('Combine repeated lines for the same material and colour within each quantity group.', 'duplicate_line');
+        }
+
+        foreach ($lines as $line) {
+            if (round((float) $line['consumption_per_unit'], 5) <= 0) {
+                throw new DomainRuleException('Enter a positive per-piece consumption for each line.', 'invalid_consumption');
+            }
+
+            $wastage = (float) ($line['wastage_pct'] ?? 0);
+            if ($wastage < 0 || round($wastage, 2) >= 100) {
+                throw new DomainRuleException('Wastage must be at least 0% and below 100% at two decimal places.', 'invalid_wastage');
+            }
+        }
+
+        foreach ([
+            'material_id' => [Material::class, 'material', 'invalid_material'],
+            'uom_id' => [UnitOfMeasure::class, 'unit of measure', 'invalid_uom'],
+            'colour_id' => [Colour::class, 'colour', 'invalid_colour'],
+            'size_id' => [Size::class, 'size', 'invalid_size'],
+        ] as $field => [$model, $label, $code]) {
+            $ids = array_unique(array_map('intval', array_filter(array_column($lines, $field), fn ($id) => $id !== null)));
+            if ($ids !== [] && $model::query()->whereKey($ids)->count() !== count($ids)) {
+                throw new DomainRuleException("One or more lines refer to an unavailable {$label}.", $code);
+            }
+        }
+
+        if (in_array(true, $hasCombo, true)) {
+            $this->assertComboYarnSpecifications($lines);
+        }
+    }
+
+    private function assertComboYarnSpecifications(array $lines): void
+    {
+        $materials = Material::query()->whereKey(array_column($lines, 'material_id'))->get()->keyBy('material_id');
+        $units = UnitOfMeasure::query()->whereKey(array_column($lines, 'uom_id'))->get()->keyBy('uom_id');
+        $colours = Colour::query()->whereKey(array_filter(array_column($lines, 'colour_id')))->pluck('colour_name', 'colour_id');
+
+        foreach ($lines as $line) {
+            $material = $materials[$line['material_id']];
+            if ($material->material_category !== 'Yarn' || $units[$line['uom_id']]->uom_family !== 'weight') {
+                throw new DomainRuleException('Choose a yarn material and a weight unit for every combo line.', 'invalid_combo_material');
+            }
+
+            $composition = YarnConsumptionSheet::compositionLabel(
+                ($line['yarn_composition'] ?? null) ?: ($material->composition ?: $material->material_name),
+                ($line['yarn_count'] ?? null) ?: ($material->count_or_spec ?? ''),
             );
+            $colour = YarnConsumptionSheet::colourLabel(
+                ($line['yarn_colour_name'] ?? null) ?: ($colours[$line['colour_id'] ?? 0] ?? ''),
+                $line['yarn_colour_code'] ?? '',
+            );
+            if (mb_strlen($composition) > YarnConsumptionSheet::PROCUREMENT_COMPOSITION_LIMIT) {
+                throw new DomainRuleException('Use a yarn composition and count that fit within 200 characters together.', 'yarn_composition_too_long');
+            }
+            if (mb_strlen($colour) > YarnConsumptionSheet::PROCUREMENT_COLOUR_LIMIT) {
+                throw new DomainRuleException('Use a yarn colour name and code that fit within 150 characters together.', 'yarn_colour_too_long');
+            }
         }
     }
 }

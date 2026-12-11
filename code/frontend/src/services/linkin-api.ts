@@ -602,6 +602,9 @@ export type ReferenceOption = {
    * that can disagree with itself.
    */
   uom_id?: number
+  category?: string
+  family?: string
+  factor_to_base?: number | string
 }
 
 export type ReferenceData = Record<string, ReferenceOption[]>
@@ -1478,6 +1481,12 @@ export type DesignConsumptionLine = {
   size_id: number | null
   uom: string | null
   uom_id: number
+  combo_name: string | null
+  yarn_colour_name: string | null
+  yarn_colour_code: string | null
+  yarn_composition: string | null
+  quantity_key: string
+  weight_to_kg: number | null
   /** The yarn count, as the floor says it: 2/32 Nm, 1/15. */
   yarn_count: string | null
   consumption_per_unit: number
@@ -1488,6 +1497,20 @@ export type DesignConsumptionLine = {
   /** Null on a style sheet: the style's orders are totalled where the yarn is ordered. */
   order_total: number | null
   remarks: string | null
+}
+
+export type DesignSheetDetails = {
+  gauge_ply?: string | null
+  yarn_type?: string | null
+  size_ratio?: string | null
+  sheet_date?: string | null
+}
+
+export type DesignYarnBreakdown = {
+  po_number: string
+  calculation_date: string | null
+  quantities: Record<string, number>
+  suppliers: Record<string, string>
 }
 
 export type DesignRequest = {
@@ -1514,6 +1537,7 @@ export type DesignRequest = {
   approved_at: string | null
   rejection_reason: string | null
   remarks: string | null
+  sheet_details: DesignSheetDetails | null
   lines: DesignConsumptionLine[]
   /** Present on the detail read: the revisions that came before. */
   history?: Array<{
@@ -3615,6 +3639,7 @@ export const linkinApi = baseApi.injectEndpoints({
           return { data: response.data.data as ReferenceData }
         })
       },
+      providesTags: (_result, _error, sets) => !sets || sets.split(",").includes("styles") ? ["Masters"] : [],
     }),
     // The three floors had a mock summary each until they were given the
     // production endpoints above. Nothing reads them now: a floor's figures
@@ -5374,19 +5399,22 @@ export const linkinApi = baseApi.injectEndpoints({
       },
       providesTags: ["Design"],
     }),
-    createDesignRequest: builder.mutation({
-      async queryFn(payload: { style_id?: number; po_id?: number; remarks?: string }) {
+    createStyleDesignRequests: builder.mutation({
+      async queryFn(payload: { style_ids?: number[]; new_style_numbers?: string[]; buyer_id?: number; remarks?: string }) {
         return request(async () => {
-          const response = await api.post("/design-requests", pruneEmpty(payload))
-          return { data: response.data.data as DesignRequest }
+          const response = await api.post("/design-requests/styles", pruneEmpty(payload))
+          return { data: response.data.data as { created: string[]; already_requested: string[] } }
         })
       },
-      invalidatesTags: ["Design", "Merchandise"],
+      invalidatesTags: (result, _error, payload) => result
+        ? ["Design", "Merchandise", ...(payload.new_style_numbers ? ["Masters" as const] : [])]
+        : [],
     }),
     /** The lines are replaced whole: a sheet is reviewed as a document. */
     replaceDesignLines: builder.mutation({
       async queryFn(input: {
         id: number
+        sheet_details?: DesignSheetDetails
         lines: Array<{
           material_id: number
           uom_id: number
@@ -5394,6 +5422,10 @@ export const linkinApi = baseApi.injectEndpoints({
           colour_id?: number
           size_id?: number
           yarn_count?: string
+          combo_name?: string | null
+          yarn_colour_name?: string | null
+          yarn_colour_code?: string | null
+          yarn_composition?: string | null
           wastage_pct?: number
           remarks?: string
         }>
@@ -5401,12 +5433,31 @@ export const linkinApi = baseApi.injectEndpoints({
         return request(async () => {
           const response = await api.put("/design-requests/" + input.id + "/lines", {
             lines: input.lines,
+            sheet_details: input.sheet_details,
           })
 
           return { data: response.data.data as DesignRequest }
         })
       },
       invalidatesTags: ["Design"],
+    }),
+    getDesignYarnBreakdowns: builder.query<DesignYarnBreakdown[], number>({
+      async queryFn(id) {
+        return request(async () => {
+          const response = await api.get("/design-requests/" + id + "/breakdowns")
+          return { data: response.data.data }
+        })
+      },
+      providesTags: (_result, _error, id) => [{ type: "Design", id: `breakdowns-${id}` }],
+    }),
+    saveDesignYarnBreakdown: builder.mutation<DesignYarnBreakdown, { id: number; breakdown: DesignYarnBreakdown }>({
+      async queryFn({ id, breakdown }) {
+        return request(async () => {
+          const response = await api.put("/design-requests/" + id + "/breakdowns", breakdown)
+          return { data: response.data.data }
+        })
+      },
+      invalidatesTags: (_result, _error, { id }) => [{ type: "Design", id: `breakdowns-${id}` }],
     }),
     submitDesignRequest: builder.mutation({
       async queryFn(requestId: number) {
@@ -7470,8 +7521,10 @@ export const {
   useGetDesignRequestsQuery,
   useGetDesignRequestQuery,
   useGetDesignQueueSummaryQuery,
-  useCreateDesignRequestMutation,
+  useCreateStyleDesignRequestsMutation,
   useReplaceDesignLinesMutation,
+  useGetDesignYarnBreakdownsQuery,
+  useSaveDesignYarnBreakdownMutation,
   useSubmitDesignRequestMutation,
   useApproveDesignRequestMutation,
   useRejectDesignRequestMutation,

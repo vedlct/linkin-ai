@@ -31,7 +31,7 @@ class DesignConsumptionRequest extends BaseModel
     protected $fillable = [
         'po_id', 'style_id', 'company_id', 'revision_no', 'is_current', 'status', 'requested_by',
         'requested_at', 'prepared_by', 'submitted_at', 'approved_by',
-        'approved_at', 'rejection_reason', 'remarks',
+        'approved_at', 'rejection_reason', 'remarks', 'sheet_details',
     ];
 
     /**
@@ -73,6 +73,7 @@ class DesignConsumptionRequest extends BaseModel
             'requested_at' => 'datetime',
             'submitted_at' => 'datetime',
             'approved_at' => 'datetime',
+            'sheet_details' => 'array',
         ];
     }
 

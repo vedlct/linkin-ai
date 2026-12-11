@@ -153,7 +153,7 @@ class ReferenceController extends Controller
                 ->get(['gauge_id as id', 'gauge_code as code', 'description']),
 
             'units' => fn () => UnitOfMeasure::query()->orderBy('uom_code')
-                ->get(['uom_id as id', 'uom_code as code', 'uom_name as name', 'uom_family as family']),
+                ->get(['uom_id as id', 'uom_code as code', 'uom_name as name', 'uom_family as family', 'factor_to_base']),
 
             'material_types' => fn () => RawMaterialType::query()->where('is_active', 1)->orderBy('sort_order')
                 ->get(['type_id as id', 'type_code as code', 'type_name as name', 'material_category as category']),

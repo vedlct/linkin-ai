@@ -169,8 +169,12 @@ Route::prefix('v1')->group(function () {
         // Asking for a sheet and deciding on one belong to merchandising: it is
         // their order, and they are the ones who answer for the figures
         // sourcing then buys against.
+        Route::get('design-requests/{id}/breakdowns', [DesignRequestController::class, 'breakdowns'])
+            ->middleware('module:merchandise');
         Route::middleware('module:merchandise,write')->group(function () {
+            Route::put('design-requests/{id}/breakdowns', [DesignRequestController::class, 'saveBreakdown']);
             Route::post('design-requests', [DesignRequestController::class, 'store']);
+            Route::post('design-requests/styles', [DesignRequestController::class, 'storeForStyles']);
             Route::post('design-requests/{id}/approve', [DesignRequestController::class, 'approve']);
             Route::post('design-requests/{id}/reject', [DesignRequestController::class, 'reject']);
             Route::post('design-requests/{id}/revise', [DesignRequestController::class, 'revise']);

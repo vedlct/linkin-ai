@@ -38,7 +38,8 @@ export type Requirement = {
   buyer: string
   confirmed_qty: number
   design: string | null
-  blocked: "not_confirmed" | "no_consumption" | "no_yarn" | null
+  blocked: "not_confirmed" | "no_consumption" | "no_breakdown" | "no_yarn" | null
+  calculation_qty?: number | null
   lines: RequirementLine[]
 }
 

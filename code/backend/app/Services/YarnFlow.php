@@ -101,15 +101,24 @@ class YarnFlow
             ->leftJoin('colours as c', 'c.colour_id', '=', 'i.colour_id')
             ->where('i.request_id', $sheet->request_id)
             ->where('m.material_category', 'Yarn')
-            ->get(['i.colour_id', 'c.colour_name', 'i.consumption_per_unit', 'u.uom_code', 'i.yarn_count', 'm.material_name', 'm.composition', 'm.count_or_spec']);
+            ->get([
+                'i.colour_id', 'c.colour_name', 'i.consumption_per_unit', 'i.wastage_pct',
+                'i.combo_name', 'i.yarn_colour_name', 'i.yarn_colour_code', 'i.yarn_composition',
+                'u.uom_code', 'u.uom_family', 'u.factor_to_base', 'i.yarn_count', 'm.material_name',
+                'm.composition', 'm.count_or_spec',
+            ]);
 
         $ordered = DB::table('yarn_dyeing_order_lines')->where('po_id', $poId)
             ->groupBy('composition', 'colour')->selectRaw('composition, colour, SUM(order_qty) AS qty')->get()
             ->mapWithKeys(fn ($r) => [mb_strtolower($r->composition."\u{0}".$r->colour) => (float) $r->qty]);
 
         $lines = [];
+        $usesCombos = $consumption->contains(fn ($line) => filled($line->combo_name));
+        $quantities = $usesCombos ? YarnConsumptionSheet::quantitiesFor((int) $sheet->request_id, $po->po_number) : null;
+        $hasBreakdown = $usesCombos && YarnConsumptionSheet::hasCompleteComboQuantities($consumption, $quantities)
+            && array_sum($quantities) > 0;
 
-        foreach ($consumption as $item) {
+        foreach ($usesCombos ? [] : $consumption as $item) {
             $composition = trim(($item->composition ?: $item->material_name).' '.($item->yarn_count ?: $item->count_or_spec ?: ''));
             $toKg = self::TO_KG[strtoupper((string) $item->uom_code)] ?? null;
             $perPc = (float) $item->consumption_per_unit;
@@ -137,17 +146,72 @@ class YarnFlow
             }
         }
 
+        if ($usesCombos && $hasBreakdown) {
+            $lines = $this->comboRequirementLines($consumption, $quantities, $ordered);
+        }
+
+        $blocked = match (true) {
+            $confirmed <= 0 => 'not_confirmed',
+            ! $returned => 'no_consumption',
+            $usesCombos && ! $hasBreakdown => 'no_breakdown',
+            $lines === [] => 'no_yarn',
+            default => null,
+        };
+
         return [
             'po_id' => (int) $po->po_id,
             'po_no' => $po->po_number,
             'style' => $po->style_no ?? $po->style_name ?? '',
             'buyer' => $po->buyer_name ?? $po->schedule_buyer_label ?? '',
             'confirmed_qty' => $confirmed,
+            'calculation_qty' => $usesCombos && $hasBreakdown ? array_sum($quantities) : null,
             'design' => $sheet?->status,
             // Why no requirement can be worked out yet, if it cannot.
-            'blocked' => $confirmed <= 0 ? 'not_confirmed' : (! $returned ? 'no_consumption' : ($lines === [] ? 'no_yarn' : null)),
+            'blocked' => $blocked,
             'lines' => $lines,
         ];
+    }
+
+    /** Combine yarn of the same composition and colour after applying each combo's quantity. */
+    private function comboRequirementLines(Collection $consumption, array $quantities, Collection $ordered): array
+    {
+        $groups = [];
+        foreach ($consumption as $item) {
+            $combo = YarnConsumptionSheet::quantityKey($item->combo_name, null, null);
+            $quantity = (int) ($quantities[$combo] ?? 0);
+            if ($quantity <= 0 || $item->uom_family !== 'weight') {
+                continue;
+            }
+
+            $composition = YarnConsumptionSheet::compositionLabel(
+                $item->yarn_composition ?: ($item->composition ?: $item->material_name),
+                $item->yarn_count ?: ($item->count_or_spec ?? ''),
+            );
+            $colour = YarnConsumptionSheet::colourLabel(
+                $item->yarn_colour_name ?: ($item->colour_name ?? ''), $item->yarn_colour_code ?? '',
+            );
+            $key = mb_strtolower($composition."\u{0}".$colour);
+            $groups[$key] ??= ['composition' => $composition, 'colour' => $colour, 'combos' => [], 'required' => 0.0];
+            $groups[$key]['combos'][$combo] = $quantity;
+            $net = (float) $item->consumption_per_unit * (float) $item->factor_to_base * $quantity;
+            $groups[$key]['required'] += $net * (1 + (float) $item->wastage_pct / 100);
+        }
+
+        $lines = [];
+        foreach ($groups as $key => $group) {
+            $quantity = array_sum($group['combos']);
+            $lines[] = [
+                'composition' => $group['composition'],
+                'colour' => $group['colour'],
+                'sample_consumption' => round($group['required'] / $quantity, 5),
+                'unit' => 'KG',
+                'confirmed_qty' => $quantity,
+                'required_qty' => round($group['required'], 3),
+                'ordered_qty' => $ordered[$key] ?? 0.0,
+            ];
+        }
+
+        return $lines;
     }
 
     // ------------------------------------------------ stage 4: dyeing order
