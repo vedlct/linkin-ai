@@ -15,13 +15,20 @@ import { useAppDispatch, useAppSelector } from "@/store/hooks"
  */
 export function useSessionRefresh() {
   const dispatch = useAppDispatch()
-  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated)
+  const session = useAppSelector((state) => state.auth.session)
 
-  const { data } = useGetMeQuery(undefined, { skip: !isAuthenticated })
+  const { data } = useGetMeQuery(undefined, { skip: !session })
 
   useEffect(() => {
-    if (data) {
-      dispatch(setSession(data))
+    // Only ever an update of who is signed in now. An answer left over from
+    // somebody signed in earlier in this tab carries their tokens, and taking
+    // it signed the new person in as the old one.
+    if (!data || !session || data.user.id !== session.user.id) return
+
+    // The person, from the server; the tokens, this tab's own — they may have
+    // been renewed since the answer was asked for.
+    if (JSON.stringify(data.user) !== JSON.stringify(session.user)) {
+      dispatch(setSession({ ...session, user: data.user }))
     }
-  }, [data, dispatch])
+  }, [data, session, dispatch])
 }

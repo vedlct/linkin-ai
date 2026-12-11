@@ -179,7 +179,7 @@ export function FloorRequisitionPage({ stage }: { stage: ProductionStage }) {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by requisition or order"
+          searchPlaceholder="Search by PO or requisition"
           emptyMessage="No requisition matches that."
           toolbar={
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">

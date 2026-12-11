@@ -1,23 +1,27 @@
-import { ClipboardList, Factory, FileUp, Globe2, PackageCheck, Pencil, Trash2 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { CheckCircle2, ClipboardList, Eye, Factory, FileUp, Globe2, PackageCheck, Pencil, Send, Trash2 } from "lucide-react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { useForm } from "react-hook-form"
-import { useNavigate } from "react-router"
+import { useNavigate, useSearchParams } from "react-router"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import { DataTable } from "@/components/shared/data-table"
 import { MetricCard } from "@/components/shared/metric-card"
 import { PageHeader } from "@/components/shared/page-header"
-import {
-  RecordFormModal,
-  type ModalFormField,
-} from "@/components/shared/record-form-modal"
+import { cn } from "@/lib/utils"
+import type { ModalFormField } from "@/components/shared/record-form-modal"
 import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { useAuth } from "@/hooks/use-auth"
+import { DepartmentUpdateButton } from "@/components/shared/department-progress"
+import { SendToMenu } from "@/components/shared/send-to"
+import { sendPending } from "@/lib/send-pending"
+import { UnsentEditsPanel } from "@/pages/merchandise/UnsentEditsPanel"
+import { withFormColumns } from "@/lib/po-list-form-columns"
 import {
   getPurchaseOrderWorkflowColumns,
   getOrderDisplayNo,
   purchaseOrderWorkflowHeaderRows,
+  merchandiserWorkflowColumnKeys,
 } from "@/lib/purchase-order-table-columns"
 import {
   getPurchaseOrderDisplayStyle,
@@ -25,20 +29,27 @@ import {
 import { purchaseOrderWorkflowMetrics } from "@/lib/purchase-order-workflow-metrics"
 import { EmptyState } from "@/components/shared/empty-state"
 import { LoadingState } from "@/components/shared/loading-state"
-import type { ApiError } from "@/lib/api"
+import {
+  WORKED_OUT_COLUMNS,
+  emptyOrderForm,
+  getCreateFromStyleFormValues,
+  messageOf,
+  toOrderRequest as buildOrderRequest,
+  type PurchaseOrderFormValues,
+} from "@/lib/po-entry"
 import {
   useCreateMerchandiseOrderMutation,
   useGetMerchandiseOrdersQuery,
-  useAdvanceMerchandiseOrderMutation,
   useGetPoFormQuery,
   useGetReferenceDataQuery,
-  useUpdateMerchandiseOrderMutation,
   useWithdrawMerchandiseOrderMutation,
+  useGetMyPendingEditsQuery,
+  useSendMyPendingEditsMutation,
+  useSendOrdersToScheduleMutation,
   type PoFormField,
   type ReferenceData,
   type ReferenceOption,
 } from "@/services/linkin-api"
-import type { CreateOrderRequest } from "@/lib/adapters/purchase-order"
 import type { PurchaseOrder } from "@/types/modules"
 
 /**
@@ -80,6 +91,7 @@ function buildPurchaseOrderFields(
       label: "Style",
       type: "select",
       options: asOptions(reference?.styles),
+      required: false,
       section: SECTION_TITLES.style,
       hint: "Leave empty only while the style is still being set up.",
     },
@@ -87,24 +99,40 @@ function buildPurchaseOrderFields(
 
   const fromCatalogue = (form ?? [])
     .filter((field) => !field.is_line_field)
-    .map<ModalFormField>((field) => ({
-      name: field.field_key,
-      label: field.label,
-      // A money or number field is still typed as a number; a longtext is the
-      // one that needs room.
-      type:
-        field.data_type === "longtext"
-          ? "textarea"
-          : field.data_type === "date"
-            ? "date"
-            : field.data_type === "number" || field.data_type === "money"
-              ? "number"
-              : "text",
-      required: field.is_required,
-      section: SECTION_TITLES[field.section] ?? field.section,
-      hint: field.help_text ?? undefined,
-      options: field.options ?? undefined,
-    }))
+    .map<ModalFormField>((field) => {
+      const options = field.options
+      // A list is picked from; compose builds a schedule cell from its parts;
+      // suggest offers what the orders already say. See migration 082.
+      const list = Array.isArray(options) ? options : undefined
+      const compose = options && !Array.isArray(options) && "compose" in options ? options.compose : undefined
+      const suggestions = options && !Array.isArray(options) && "suggest" in options ? options.suggest : undefined
+
+      return {
+        name: field.field_key,
+        label: field.label,
+        // A money or number field is still typed as a number; a longtext is the
+        // one that needs room.
+        type: compose
+          ? "compose"
+          : list
+            ? "select"
+            : field.data_type === "longtext"
+              ? "textarea"
+              : field.data_type === "date"
+                ? "date"
+                : field.data_type === "number" || field.data_type === "money"
+                  ? "number"
+                  : "text",
+        required: field.is_required,
+        section: SECTION_TITLES[field.section] ?? field.section,
+        hint: field.help_text ?? undefined,
+        options: list,
+        compose,
+        suggestions,
+        // Worked out by the database; shown so the form says what the sheet says.
+        readOnly: field.maps_to_column !== null && WORKED_OUT_COLUMNS.has(field.maps_to_column),
+      }
+    })
 
   return [...references, ...fromCatalogue]
 }
@@ -116,6 +144,8 @@ const SECTION_TITLES: Record<string, string> = {
   commercial: "Quantity and price",
   delivery: "Delivery and shipping",
   production: "Production",
+  // The GM's sheet: every column of it, as fields of this order.
+  schedule: "Master Schedule",
 }
 
 const styleCreateReadOnlyFieldNames = new Set([
@@ -139,112 +169,38 @@ const styleCreateBlankFieldNames = new Set([
   "remarks",
 ])
 
-/**
- * What the form holds.
- *
- * A map rather than a named shape, because the fields come from the server: the
- * client cannot know at build time which boxes a buyer's form has, and a type
- * that listed them would be a second catalogue to keep in step with the first.
- * Everything is a string because that is what an input gives back; the
- * references are ids as strings and become numbers on the way out.
- */
-type PurchaseOrderFormValues = Record<string, string>
+/** How many orders the table draws at once. */
+const PAGE_SIZE = 100
 
-const emptyOrderForm: PurchaseOrderFormValues = { buyerId: "", styleId: "" }
-
-/** Read the server's own words out of a refusal. */
-function messageOf(error: unknown, fallback: string) {
-  const data = (error as { data?: ApiError } | undefined)?.data
-
-  return data?.message ?? fallback
-}
+const ALL_MONTHS = "all"
+const NO_MONTH = "none"
 
 /**
- * The form's starting values for an order being edited.
- *
- * Keyed by the catalogue, like everything else: a field with a column of its own
- * is read from that column, and one without is read from the order's extras —
- * the same place the review screen wrote it. So a floorset date read off a
- * buyer's PDF is still there when somebody opens the order to change the
- * delivery date.
- *
- * Buyer, style and gauge come back from the API as names rather than ids, so
- * they are matched against the reference lists. A name we cannot match leaves
- * the box empty rather than guessing, which is the same rule the review screen
- * follows.
+ * One tab per month sheet the orders sit on, earliest first, the way the GM's
+ * workbook runs; then any order on no month sheet at all.
  */
-function getOrderFormValues(
-  order?: PurchaseOrder,
-  reference?: ReferenceData,
-  fields?: PoFormField[]
-): PurchaseOrderFormValues {
-  if (!order) {
-    return emptyOrderForm
-  }
+function scheduleMonthTabs(orders: PurchaseOrder[], active: string) {
+  const counts = new Map<string, number>()
 
-  const idOf = (options: ReferenceOption[] | undefined, label: string | undefined) => {
-    if (!label) return ""
+  // The tab being looked at stays, even when a search leaves nothing on it.
+  if (active !== ALL_MONTHS) counts.set(active, 0)
 
-    const needle = label.trim().toLowerCase()
-    const found = (options ?? []).find(
-      (option) =>
-        option.name?.trim().toLowerCase() === needle ||
-        option.code?.trim().toLowerCase() === needle
-    )
+  orders.forEach((po) => {
+    const key = po.schedule?.month?.slice(0, 7) ?? NO_MONTH
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  })
 
-    return found ? String(found.id) : ""
-  }
+  const months = [...counts.keys()].filter((key) => key !== NO_MONTH).sort()
 
-  /** What the order carries under a column the catalogue names. */
-  const fromColumn: Record<string, string> = {
-    po_number: order.poNumber ?? "",
-    order_qty: order.poQty ? String(order.poQty) : String(order.quantity ?? ""),
-    order_date: order.createdAt ?? "",
-    delivery_date: order.deliveryDate ?? "",
-    ccd: order.ccd ?? "",
-    yarn_eta: order.yarnEta ?? "",
-    item_name_code: order.itemNameCode ?? "",
-    pp_status: order.ppStatus ?? "",
-    shipment_sample: order.shipmentSample ?? "",
-    remarks: order.remarks ?? "",
-  }
-
-  const values: PurchaseOrderFormValues = {
-    buyerId: idOf(reference?.buyers, order.buyer),
-    styleId: idOf(reference?.styles, order.styleNo || order.style),
-  }
-
-  for (const field of fields ?? []) {
-    if (field.is_line_field) continue
-
-    values[field.field_key] = field.maps_to_column
-      ? (fromColumn[field.maps_to_column] ?? "")
-      : (order.extras?.[field.field_key] ?? "")
-  }
-
-  return values
-}
-
-/** A new order for a style already on the books: what carries over, and what does not. */
-function getCreateFromStyleFormValues(
-  order: PurchaseOrder,
-  reference?: ReferenceData,
-  fields?: PoFormField[]
-): PurchaseOrderFormValues {
-  const from = getOrderFormValues(order, reference, fields)
-
-  // The number, the quantity and the dates belong to the new order, not to the
-  // one it was copied from.
-  return {
-    ...from,
-    po_number: "",
-    order_qty: "",
-    order_date: "",
-    delivery_date: "",
-    ccd: "",
-    yarn_eta: "",
-    remarks: "",
-  }
+  return [
+    { key: ALL_MONTHS, label: "All months", count: orders.length },
+    ...months.map((key) => ({
+      key,
+      label: new Date(key + "-01T00:00:00").toLocaleDateString("en-GB", { month: "long", year: "numeric" }),
+      count: counts.get(key) ?? 0,
+    })),
+    ...(counts.has(NO_MONTH) ? [{ key: NO_MONTH, label: "No month", count: counts.get(NO_MONTH) ?? 0 }] : []),
+  ]
 }
 
 function getStyleCreateFields(fields: ModalFormField[]): ModalFormField[] {
@@ -273,10 +229,15 @@ function getStyleCreateFields(fields: ModalFormField[]): ModalFormField[] {
 export function MerchandiseListPage() {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
+  // The department blocks this person keeps. Each department keeps its own
+  // from its own page; Admin and the GM may keep any of them from here.
+  const updatableBlocks = useMemo(() => {
+    const writable = user?.writable ?? []
+    return (["design", "yarn", "store"] as const).filter(
+      (block) => writable.includes("schedule") || writable.includes(block)
+    )
+  }, [user?.writable])
   const [isCreateFromStyleModalOpen, setIsCreateFromStyleModalOpen] = useState(false)
-  const [isUploadModalOpen, setIsUploadModalOpen] = useState(false)
-  const [editingOrder, setEditingOrder] = useState<PurchaseOrder | null>(null)
   const [selectedStyleName, setSelectedStyleName] = useState("")
   const [styleSourceOrder, setStyleSourceOrder] = useState<PurchaseOrder | null>(null)
   const [orderPendingDelete, setOrderPendingDelete] =
@@ -301,19 +262,41 @@ export function MerchandiseListPage() {
   // The catalogue the review screen uses, so both screens ask the same things.
   // Scoped to the buyer being edited, so their own fields appear on their own
   // orders and on nobody else's.
-  const { data: poForm } = useGetPoFormQuery(editingOrder ? undefined : undefined)
+  const { data: poForm } = useGetPoFormQuery(undefined)
 
-  const [createOrder, { isLoading: isCreating }] = useCreateMerchandiseOrderMutation()
-  const [updateOrder, { isLoading: isUpdating }] = useUpdateMerchandiseOrderMutation()
+  const [createOrder] = useCreateMerchandiseOrderMutation()
   const [withdrawOrder] = useWithdrawMerchandiseOrderMutation()
-  const [advanceOrder] = useAdvanceMerchandiseOrderMutation()
+  // Edits typed on My PO and not sent: sent from here as from the sheet.
+  const { data: pending } = useGetMyPendingEditsQuery(undefined)
+  const [sendEdits, sendingEdits] = useSendMyPendingEditsMutation()
+  // An old link to read a buyer PO here: reading happens on the order form now.
+  const [searchParams] = useSearchParams()
+  const readHere = searchParams.get("upload") === "1"
+  useEffect(() => {
+    if (readHere) navigate("/merchandise/orders/new?upload=1", { replace: true })
+  }, [readHere, navigate])
+  // Orders ticked on the list, to send to the master schedule together.
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+  const [toSchedule, sendingToSchedule] = useSendOrdersToScheduleMutation()
+  const togglePick = (id: string, on: boolean) =>
+    setPicked((now) => {
+      const next = new Set(now)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  const pendingByOrder = useMemo(
+    () => new Map((pending?.orders ?? []).map((order) => [String(order.po_id), order])),
+    [pending]
+  )
 
   const purchaseOrders = useMemo(() => apiOrders ?? [], [apiOrders])
   const [activeFilter, setActiveFilter] = useState("All POs")
   const [searchQuery, setSearchQuery] = useState("")
-  const { register, handleSubmit, reset } = useForm<PurchaseOrderFormValues>({
-    defaultValues: emptyOrderForm,
-  })
+  const [activeMonth, setActiveMonth] = useState(ALL_MONTHS)
+  // Shown a hundred at a time: the search and the counts cover every order,
+  // the table draws one page of them.
+  const [pageIndex, setPageIndex] = useState(0)
   const {
     register: registerStyleCreate,
     handleSubmit: handleStyleCreateSubmit,
@@ -327,7 +310,6 @@ export function MerchandiseListPage() {
     () => buildPurchaseOrderFields(poForm?.fields, reference),
     [poForm?.fields, reference]
   )
-  const modalFields = purchaseOrderFields
   const styleCreateFields = useMemo(
     () => getStyleCreateFields(purchaseOrderFields),
     [purchaseOrderFields]
@@ -370,7 +352,7 @@ export function MerchandiseListPage() {
       return po.status === "Yarn Processing"
     return true
   })
-  const displayedOrders = filteredOrders.filter((po) => {
+  const searchedOrders = filteredOrders.filter((po) => {
     const normalizedSearch = searchQuery.trim().toLowerCase()
 
     if (!normalizedSearch) {
@@ -384,6 +366,9 @@ export function MerchandiseListPage() {
       po.color,
       po.supplier,
       po.status,
+      po.buyer,
+      po.itemNameCode,
+      po.schedule?.buyer_label,
     ]
 
     return searchableValues.some((value) =>
@@ -391,11 +376,27 @@ export function MerchandiseListPage() {
     )
   })
 
-  const openCreateModal = () => {
-    setEditingOrder(null)
-    reset(defaultFormValues)
-    setIsCreateModalOpen(true)
-  }
+  // The month sheets of the master schedule, as tabs: each with the orders on
+  // it that the search and the status filter leave.
+  const monthTabs = scheduleMonthTabs(searchedOrders, activeMonth)
+  const displayedOrders =
+    activeMonth === ALL_MONTHS
+      ? // Newest added first, so an order just saved is at the top — not
+        // somewhere down the list by the date on the buyer's PO.
+        [...searchedOrders].sort((a, b) => Number(b.id) - Number(a.id))
+      : searchedOrders
+          .filter((po) => (po.schedule?.month?.slice(0, 7) ?? NO_MONTH) === activeMonth)
+          // A month reads in the order the GM's sheet has it.
+          .sort((a, b) => (a.schedule?.line ?? Infinity) - (b.schedule?.line ?? Infinity))
+
+  const pageCount = Math.max(1, Math.ceil(displayedOrders.length / PAGE_SIZE))
+  // A new search or filter can leave fewer pages than the one being looked at.
+  const safePage = Math.min(pageIndex, pageCount - 1)
+  const pagedOrders = displayedOrders.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
+
+  // Creating and editing an order are a page of their own, laid out as the
+  // GM's field sheet; see PoEntryPage.
+  const openCreateModal = () => navigate("/merchandise/orders/new")
 
   const openCreateFromStyleModal = () => {
     setSelectedStyleName("")
@@ -404,20 +405,7 @@ export function MerchandiseListPage() {
     setIsCreateFromStyleModalOpen(true)
   }
 
-  const handleUploadPo = () => {
-    // This modal used to accept a file and say "uploaded successfully" without
-    // doing anything with it. Reading a buyer's document is a screen of its own
-    // now — it goes to OCR, fills the form, and waits for a person — so this
-    // hands over to it rather than pretending.
-    setIsUploadModalOpen(false)
-    navigate("/merchandise/po-documents")
-  }
-
-  const openEditModal = (order: PurchaseOrder) => {
-    reset(getOrderFormValues(order, reference, poForm?.fields))
-    setEditingOrder(order)
-    setIsCreateModalOpen(true)
-  }
+  const openEditModal = (order: PurchaseOrder) => navigate(`/merchandise/orders/${order.id}/edit`)
 
   const handleStyleSelection = (nextStyleName: string) => {
     setSelectedStyleName(nextStyleName)
@@ -434,91 +422,16 @@ export function MerchandiseListPage() {
     )
   }
 
-  /**
-   * The form's answers as the API expects them.
-   *
-   * Which answer becomes a column and which is kept beside the order is not
-   * decided here — it is on the field, as maps_to_column, in the same catalogue
-   * the review screen reads. So adding a field to the form makes it savable from
-   * both screens at once, and neither screen has a list to keep in step.
-   *
-   * Returns null and says why when something required is missing. The checks
-   * that remain are the ones a person should hear about before the request
-   * leaves; the rest are the server's, and its refusals are shown as they come.
-   */
-  const toOrderRequest = (values: Record<string, string>): CreateOrderRequest | null => {
-    const buyerId = Number(values.buyerId)
+  /** The form's answers as the API takes them, or why not, said out loud. */
+  const toOrderRequest = (values: PurchaseOrderFormValues) => {
+    const outcome = buildOrderRequest(values, poForm?.fields ?? [])
 
-    if (!buyerId) {
-      toast.error("Choose the buyer. An order with no buyer cannot be planned or shipped.")
-
+    if ("problem" in outcome) {
+      toast.error(outcome.problem)
       return null
     }
 
-    const fields = poForm?.fields ?? []
-    const columns: Record<string, string | number> = {}
-    const extras: Record<string, string | null> = {}
-
-    for (const field of fields) {
-      if (field.is_line_field) continue
-
-      const raw = (values[field.field_key] ?? "").trim()
-
-      if (raw === "") continue
-
-      if (field.maps_to_column) {
-        columns[field.maps_to_column] =
-          field.data_type === "number" || field.data_type === "money" ? Number(raw) : raw
-      } else {
-        extras[field.field_key] = raw
-      }
-    }
-
-    const quantity = Number(columns.order_qty ?? 0)
-
-    if (quantity <= 0) {
-      toast.error("Quantity must be greater than zero.")
-
-      return null
-    }
-
-    return {
-      ...columns,
-      buyer_id: buyerId,
-      style_id: values.styleId ? Number(values.styleId) : null,
-      // Left empty, the database numbers it from the company's own series.
-      po_number: (values.po_number ?? "").trim() || undefined,
-      order_qty: quantity,
-      extras: Object.keys(extras).length > 0 ? extras : undefined,
-    } as CreateOrderRequest
-  }
-
-  const onSubmit = async (values: Record<string, string>) => {
-    const payload = toOrderRequest(values)
-
-    if (!payload) return
-
-    const result = editingOrder
-      ? await updateOrder({ id: editingOrder.id, ...payload })
-      : await createOrder(payload)
-
-    if ("error" in result || !result.data) {
-      // The server's refusal, in its own words: a duplicate number or a
-      // workflow rule explains itself better than "could not save" does.
-      toast.error(messageOf("error" in result ? result.error : null, "The order could not be saved."))
-
-      return
-    }
-
-    toast.success(
-      editingOrder
-        ? `Purchase order ${result.data.poNumber} updated.`
-        : `Purchase order ${result.data.poNumber} created.`
-    )
-
-    reset(defaultFormValues)
-    setEditingOrder(null)
-    setIsCreateModalOpen(false)
+    return outcome.request
   }
 
   const handleCreateFromStyle = async (values: Record<string, string>) => {
@@ -547,49 +460,6 @@ export function MerchandiseListPage() {
     resetStyleCreate(defaultFormValues)
   }
 
-  const handleRequestConsumption = async (po: PurchaseOrder) => {
-    const currentStatus = po.status
-
-    if (currentStatus === "Created") {
-      // The move is the database's to allow or refuse — it knows which
-      // transitions are legal and who may make them. This asks; it does not
-      // decide, and it no longer changes a copy of the order held in the
-      // browser that the server never hears about.
-      const result = await advanceOrder({ id: po.id, toStatus: "SENT_TO_DESIGN" })
-
-      if ("error" in result) {
-        toast.error(messageOf(result.error, "The order could not be sent to Design."))
-
-        return
-      }
-
-
-      if (user?.role === "super_admin") {
-        toast.success(
-          `Consumption request sent for ${getOrderDisplayNo(po)}.`
-        )
-        navigate(`/design/request-consumption?poId=${po.id}`)
-        return
-      }
-
-      toast.success(
-        `${getOrderDisplayNo(po)} is now available in the Design module PO list.`
-      )
-      return
-    }
-
-    if (currentStatus === "Sent to Design" && user?.role === "super_admin") {
-      navigate(`/design/request-consumption?poId=${po.id}`)
-      return
-    }
-
-    toast.success(
-      currentStatus === "Sent to Design"
-        ? `${getOrderDisplayNo(po)} is already waiting in the Design module PO list.`
-        : `${getOrderDisplayNo(po)} is already in the yarn workflow.`
-    )
-  }
-
   // Derive quick metric counts
   const draftCount = purchaseOrders.filter((p) => p.status === "Created").length
   const yarnCheckCount = purchaseOrders.filter((p) =>
@@ -609,13 +479,90 @@ export function MerchandiseListPage() {
         column.key === "sl"
           ? {
             ...column,
-            render: (_row: PurchaseOrder, rowIndex: number) =>
-              String(rowIndex + 1).padStart(2, "0"),
+            render: (row: PurchaseOrder, rowIndex: number) => (
+              <div className="flex flex-col items-start gap-1">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    className="size-3.5 accent-indigo-600"
+                    checked={picked.has(String(row.id))}
+                    onChange={(event) => togglePick(String(row.id), event.target.checked)}
+                    aria-label={`Select ${row.poNumber}`}
+                  />
+                  {String(rowIndex + 1).padStart(2, "0")}
+                </label>
+                {row.scheduleState ? (
+                  <span
+                    title="Master schedule"
+                    className={cn(
+                      "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
+                      row.scheduleState === "not_sent" && "bg-slate-100 text-slate-600 dark:bg-slate-400/15 dark:text-slate-300",
+                      row.scheduleState === "waiting" && "bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-200",
+                      row.scheduleState === "on_schedule" && "bg-emerald-100 text-emerald-800 dark:bg-emerald-400/15 dark:text-emerald-200"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "size-1.5 rounded-full",
+                        row.scheduleState === "not_sent" && "bg-slate-400",
+                        row.scheduleState === "waiting" && "bg-amber-500",
+                        row.scheduleState === "on_schedule" && "bg-emerald-500"
+                      )}
+                    />
+                    {row.scheduleState === "not_sent" ? "Not sent" : row.scheduleState === "waiting" ? "Waiting for GM" : "On schedule"}
+                  </span>
+                ) : null}
+              </div>
+            ),
           }
           : column
       ),
-    [workflowMetrics]
+    [workflowMetrics, picked]
   )
+
+  // The columns as the order form names them, grouped by its sections, in
+  // place of the old Merchandiser and Master Schedule groups.
+  const listed = useMemo(
+    () =>
+      withFormColumns(purchaseOrderWorkflowColumns, purchaseOrderWorkflowHeaderRows, [
+        ...merchandiserWorkflowColumnKeys,
+        "scheduleMonth",
+        "inspectionDate",
+        "yarnLocal",
+        "yarnImport",
+        "trimsEta",
+        "productionStatus",
+      ]),
+    [purchaseOrderWorkflowColumns]
+  )
+
+  /** Send the ticked orders to the master schedule, and any edits on them not yet sent. */
+  const sendPicked = async () => {
+    const ids = [...picked].map(Number)
+    const result = await toSchedule(ids)
+    if ("error" in result) {
+      toast.error(messageOf(result.error, "The orders could not be sent to the master schedule."))
+      return
+    }
+    const done = result.data
+    const withEdits = ids.filter((id) => pendingByOrder.has(String(id)))
+    if (withEdits.length) await sendPending(sendEdits, withEdits)
+    if (done && done.placed.length) {
+      toast.success(
+        `${done.placed.length} order${done.placed.length === 1 ? "" : "s"} sent to the master schedule.`,
+        { description: done.approval ? "The GM and the administrator are notified to approve them." : "They are on the sheet now." }
+      )
+    }
+    if (done && done.reminded) {
+      toast.info(
+        `${done.reminded} order${done.reminded === 1 ? " was" : "s were"} already waiting for approval.`,
+        { description: "The GM and the administrator are reminded." }
+      )
+    } else if (done && !done.placed.length && !withEdits.length) {
+      toast.info("Those orders are already on the master schedule, with nothing waiting to send.")
+    }
+    setPicked(new Set())
+  }
 
   if (isLoadingOrders) {
     return <LoadingState />
@@ -631,7 +578,7 @@ export function MerchandiseListPage() {
               type="button"
               variant="outline"
               className="rounded-2xl"
-              onClick={() => setIsUploadModalOpen(true)}
+              onClick={() => navigate("/merchandise/orders/new?upload=1")}
             >
               <FileUp className="mr-1.5 size-4" />
               Read a buyer PO
@@ -650,6 +597,25 @@ export function MerchandiseListPage() {
               onClick={openCreateFromStyleModal}
             >
               Create PO from Existing Style
+            </Button>
+            <Button
+              type="button"
+              className="rounded-2xl bg-indigo-600 text-white hover:bg-indigo-700"
+              disabled={sendingToSchedule.isLoading}
+              onClick={() => {
+                if (picked.size === 0) {
+                  toast.info("Tick the orders to send first.", {
+                    description: "Each row has a tick box beside its SL number, or use Select all shown above the table.",
+                    duration: 7000,
+                  })
+                  return
+                }
+                void sendPicked()
+              }}
+              title="Send the ticked orders to the master schedule"
+            >
+              <Send className="size-4" />
+              Send to Master Schedule{picked.size ? ` (${picked.size})` : ""}
             </Button>
           </>
         }
@@ -694,12 +660,55 @@ export function MerchandiseListPage() {
           "Yarn Processing",
         ]}
         activeFilter={activeFilter}
-        onFilterChange={setActiveFilter}
+        onFilterChange={(value: string) => {
+          setActiveFilter(value)
+          setPageIndex(0)
+        }}
         searchPlaceholder="Search PO, style, style number, color"
         searchValue={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={(value: string) => {
+          setSearchQuery(value)
+          setPageIndex(0)
+        }}
         compact
       />
+      <nav
+        aria-label="Schedule month"
+        className="flex gap-1 overflow-x-auto border-b border-border"
+      >
+        {monthTabs.map((tab) => {
+          const active = tab.key === activeMonth
+
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => {
+                setActiveMonth(tab.key)
+                setPageIndex(0)
+              }}
+              className={cn(
+                "-mb-px inline-flex shrink-0 items-center gap-1.5 rounded-t-lg border px-3 py-1.5 text-xs font-medium whitespace-nowrap transition",
+                active
+                  ? "border-border border-b-card bg-card text-foreground shadow-sm"
+                  : "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
+              )}
+            >
+              {tab.label}
+              <span
+                className={cn(
+                  "rounded-full px-1.5 text-[10px] tabular-nums",
+                  active ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
+                )}
+              >
+                {tab.count.toLocaleString()}
+              </span>
+            </button>
+          )
+        })}
+      </nav>
+
       {ordersError ? (
         <EmptyState
           title="Could not load the purchase orders"
@@ -707,70 +716,150 @@ export function MerchandiseListPage() {
         />
       ) : null}
 
-      <DataTable searchable={false}
+      <UnsentEditsPanel pending={pending} />
+
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-2 rounded-xl border px-3 py-2 text-xs",
+          picked.size ? "border-indigo-300 bg-indigo-50 dark:border-indigo-400/30 dark:bg-indigo-400/10" : "border-border bg-card"
+        )}
+      >
+        <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold">
+          <input
+            type="checkbox"
+            className="size-3.5 accent-indigo-600"
+            checked={pagedOrders.length > 0 && pagedOrders.every((po) => picked.has(String(po.id)))}
+            onChange={(event) =>
+              setPicked((now) => {
+                const next = new Set(now)
+                for (const po of pagedOrders) {
+                  if (event.target.checked) next.add(String(po.id))
+                  else next.delete(String(po.id))
+                }
+                return next
+              })
+            }
+          />
+          Select all shown ({pagedOrders.length})
+        </label>
+        {picked.size ? (
+          <>
+            <span className="text-muted-foreground">· {picked.size} selected</span>
+            <Button
+              type="button"
+              size="sm"
+              className="h-7 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700"
+              disabled={sendingToSchedule.isLoading}
+              onClick={() => void sendPicked()}
+            >
+              <Send className="size-3.5" />
+              {sendingToSchedule.isLoading ? "Sending…" : `Send ${picked.size} to master schedule`}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" className="h-7 rounded-lg" onClick={() => setPicked(new Set())}>
+              Clear
+            </Button>
+          </>
+        ) : (
+          <span className="text-muted-foreground">Tick orders to send them to the master schedule together.</span>
+        )}
+      </div>
+
+      {/* Ticked orders: what to do with them, at the foot of the screen wherever the list is scrolled to. */}
+      {picked.size ? (
+        <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full border border-indigo-300 bg-background px-3 py-1.5 text-xs shadow-xl dark:border-indigo-400/40">
+          <span className="font-semibold text-indigo-800 dark:text-indigo-200">{picked.size} selected</span>
+          <Button
+            type="button"
+            size="sm"
+            className="h-7 rounded-full bg-indigo-600 text-white hover:bg-indigo-700"
+            disabled={sendingToSchedule.isLoading}
+            onClick={() => void sendPicked()}
+          >
+            <Send className="size-3.5" />
+            {sendingToSchedule.isLoading ? "Sending…" : "Send to master schedule"}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" className="h-7 rounded-full" onClick={() => setPicked(new Set())}>
+            Clear
+          </Button>
+        </div>
+      ) : null}
+
+      <DataTable searchable={false} fitToScreen
         columns={[
-          ...purchaseOrderWorkflowColumns,
+          ...listed.columns,
           {
             key: "action",
             header: "Actions",
-            className: "w-[7.5rem] min-w-[7.5rem]",
+            className: "w-[13rem] min-w-[13rem]",
             stickyClassName: "sticky right-0 border-l border-border bg-card",
             stickyShadowClassName:
               "shadow-[-6px_0_10px_-8px_rgba(15,23,42,0.35)]",
             render: (row) => {
               const po = row as PurchaseOrder
-              const canOpenDesignModule = user?.role === "super_admin"
-              const shouldShowConsumptionAction = [
-                "Created",
-                "Sent to Design",
-              ].includes(po.status)
-              const consumptionButtonLabel =
-                po.status === "Sent to Design"
-                  ? canOpenDesignModule
-                    ? "Open Design"
-                    : "Requested"
-                  : "Request Consumption"
+              const secondary =
+                "h-8 w-full justify-start gap-1.5 rounded-lg px-2 text-xs"
+              const primary =
+                "col-span-2 h-8 w-full gap-1.5 rounded-lg text-xs font-semibold text-white shadow-sm"
+
+              // Sending it anywhere is the Send to menu. The one thing on top
+              // is what that menu cannot do: approve the sheet Design sent.
+              const unsent = pendingByOrder.get(String(po.id))
+              const unsentCount = unsent ? unsent.cells.length + (unsent.remove ? 1 : 0) : 0
+              const send: ReactNode = unsent ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className={cn(primary, "bg-amber-600 hover:bg-amber-700")}
+                  disabled={sendingEdits.isLoading}
+                  onClick={() => void sendPending(sendEdits, [unsent.po_id])}
+                  title={unsent.cells.map((cell) => `${cell.head}: ${cell.was ?? "(blank)"} → ${cell.now ?? "(blank)"}`).join(" · ")}
+                >
+                  <Send className="size-3.5" />
+                  Send {unsentCount} edit{unsentCount === 1 ? "" : "s"} to schedule
+                </Button>
+              ) : null
+              const next: ReactNode =
+                po.status === "Design Completed" && po.consumptionSheet?.status === "Submitted" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    className={cn(primary, "bg-emerald-600 hover:bg-emerald-700")}
+                    onClick={() => navigate("/merchandise/consumption")}
+                    title="Design has sent the consumption sheet. Approve it and the order goes to Yarn."
+                  >
+                    <CheckCircle2 className="size-3.5" />
+                    Approve Sheet
+                  </Button>
+                ) : null
 
               return (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {shouldShowConsumptionAction ? (
-                    <Button
-                      type="button"
-                      variant={
-                        po.status === "Sent to Design"
-                          ? "outline"
-                          : "default"
-                      }
-                      size="sm"
-                      className={
-                        po.status === "Sent to Design"
-                          ? "h-7 rounded-lg border-amber-200 bg-amber-50 px-2 text-[11px] text-amber-700 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/15"
-                          : "h-7 rounded-lg border-sky-200 bg-sky-50 px-2 text-[11px] text-sky-700 hover:bg-sky-100 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200 dark:hover:bg-sky-500/15"
-                      }
-                      disabled={
-                        !canOpenDesignModule &&
-                        po.status === "Sent to Design"
-                      }
-                      onClick={() => handleRequestConsumption(po)}
-                    >
-                      <span className="hidden sm:inline">
-                        {consumptionButtonLabel}
-                      </span>
-                      <span className="sm:hidden">Req</span>
-                    </Button>
-                  ) : null}
+                <div className="grid grid-cols-2 gap-1.5">
+                  {send}
+                  {next}
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-7 w-7 cursor-pointer rounded-lg px-0 text-[11px] sm:w-auto sm:px-2"
+                    className={cn(secondary, "border-indigo-200 font-semibold text-indigo-700 dark:border-indigo-400/30 dark:text-indigo-200")}
+                    onClick={() => navigate(`/merchandise/orders/${po.id}`)}
+                    title="See the whole order"
+                  >
+                    <Eye className="size-3.5" />
+                    View
+                  </Button>
+                  <SendToMenu poId={Number(po.id)} poNumber={po.poNumber} status={po.status} className={secondary} />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className={secondary}
                     onClick={() => openEditModal(po)}
-                    aria-label="Edit purchase order"
-                    title="Edit"
+                    title="Edit the order"
                   >
                     <Pencil className="size-3.5" />
-                    <span className="hidden sm:inline">Edit</span>
+                    Edit
                   </Button>
+                  <DepartmentUpdateButton order={po} blocks={updatableBlocks} className={secondary} />
                   {/*
                     What this buyer's order carries beyond the colour and size
                     grid — the countries it splits into, who is named on it, the
@@ -780,70 +869,49 @@ export function MerchandiseListPage() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-7 w-7 cursor-pointer rounded-lg px-0 text-[11px] sm:w-auto sm:px-2"
+                    className={secondary}
                     onClick={() => navigate(`/merchandise/orders/${po.id}/structure`)}
-                    aria-label="Order structure"
                     title="Countries, parties and the buyer's own numbers"
                   >
                     <Globe2 className="size-3.5" />
-                    <span className="hidden sm:inline">Structure</span>
+                    Structure
                   </Button>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="h-7 w-7 cursor-pointer rounded-lg px-0 text-[11px] text-destructive hover:text-destructive sm:w-auto sm:px-2"
+                    className={cn(secondary, "text-destructive hover:text-destructive")}
                     onClick={() => setOrderPendingDelete(po)}
-                    aria-label="Delete purchase order"
-                    title="Delete"
+                    title="Withdraw the order"
                   >
                     <Trash2 className="size-3.5" />
-                    <span className="hidden sm:inline">Delete</span>
+                    Delete
                   </Button>
                 </div>
               )
             },
           },
         ]}
-        data={displayedOrders}
-        headerRows={purchaseOrderWorkflowHeaderRows}
+        data={pagedOrders}
+        headerRows={listed.headerRows}
         compact
       />
 
-      {/* Create / Edit Modal */}
-      <RecordFormModal
-        open={isCreateModalOpen}
-        title={
-          editingOrder
-            ? "Edit Purchase Order"
-            : "Create PO Request"
-        }
-        description={
-          "Fill in PO details. The order will start in Created status, then move to Design for consumption before Yarn begins."
-        }
-        fields={modalFields}
-        register={register}
-        onClose={() => {
-          setIsCreateModalOpen(false)
-          setEditingOrder(null)
-          reset(defaultFormValues)
-        }}
-        onReset={() => {
-          if (editingOrder) {
-            reset(getOrderFormValues(editingOrder))
-            return
-          }
-          reset(defaultFormValues)
-        }}
-        onSubmit={handleSubmit(onSubmit)}
-        busy={isCreating || isUpdating}
-        submitLabel={
-          editingOrder
-            ? "Update Purchase Order"
-            : "Submit Purchase Order"
-        }
-        maxWidthClassName="max-w-6xl"
-      />
+      {displayedOrders.length > PAGE_SIZE && (
+        <div className="flex items-center justify-end gap-3 text-sm text-muted-foreground">
+          <span>
+            {(safePage * PAGE_SIZE + 1).toLocaleString()}–
+            {Math.min((safePage + 1) * PAGE_SIZE, displayedOrders.length).toLocaleString()} of{" "}
+            {displayedOrders.length.toLocaleString()} orders
+          </span>
+          <Button variant="outline" size="sm" disabled={safePage === 0} onClick={() => setPageIndex(safePage - 1)}>
+            Previous
+          </Button>
+          <Button variant="outline" size="sm" disabled={safePage >= pageCount - 1} onClick={() => setPageIndex(safePage + 1)}>
+            Next
+          </Button>
+        </div>
+      )}
 
       {isCreateFromStyleModalOpen ? (
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 px-4 py-6">
@@ -1002,41 +1070,6 @@ export function MerchandiseListPage() {
                 </Button>
               </div>
             </form>
-          </div>
-        </div>
-      ) : null}
-
-      {isUploadModalOpen ? (
-        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 px-4">
-          <div className="w-full max-w-xl rounded-[2rem] border border-border/70 bg-card p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-xl font-semibold">Read a buyer's PO</h3>
-                <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                  A buyer's purchase order — a PDF, a scan, a photograph or a spreadsheet — is
-                  read into the form for you: the order number, the dates, the terms, and the
-                  colours and sizes to be knitted. Nothing becomes an order until you confirm it.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="rounded-2xl"
-                onClick={() => setIsUploadModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                className="rounded-2xl"
-                onClick={handleUploadPo}
-              >
-                Open the reader
-              </Button>
-            </div>
           </div>
         </div>
       ) : null}

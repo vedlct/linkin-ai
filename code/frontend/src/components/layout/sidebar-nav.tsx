@@ -77,7 +77,7 @@ export function SidebarNav({ items, collapsed = false }: SidebarNavProps) {
             <div
               className={cn(
                 "ml-3 overflow-hidden border-l border-sidebar-border pl-2 transition-all duration-300 ease-out",
-                isExpanded ? "max-h-64 opacity-100" : "max-h-0 opacity-0"
+                isExpanded ? "max-h-[30rem] opacity-100" : "max-h-0 opacity-0"
               )}
             >
               {renderChildItems(child.children ?? [])}
@@ -230,7 +230,7 @@ export function SidebarNav({ items, collapsed = false }: SidebarNavProps) {
                   className={cn(
                     "ml-4 overflow-hidden border-l border-sidebar-border pl-3 transition-all duration-300 ease-out",
                     isSectionExpanded
-                      ? "max-h-96 opacity-100"
+                      ? "max-h-[60rem] opacity-100"
                       : "max-h-0 opacity-0"
                   )}
                 >

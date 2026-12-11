@@ -25,6 +25,7 @@ class DesignRequestController extends Controller
     {
         $filters = $request->validate([
             'po_id' => ['nullable', 'integer'],
+            'style_id' => ['nullable', 'integer'],
             'status' => ['nullable', 'in:Draft,Submitted,Approved,Rejected'],
             'queue' => ['nullable', 'in:design,merchandising,all'],
             'include_superseded' => ['nullable', 'boolean'],
@@ -38,9 +39,11 @@ class DesignRequestController extends Controller
                 'order:po_id,po_number,buyer_id,style_id,order_qty,confirmed_qty,delivery_date',
                 'order.buyer:buyer_id,buyer_name',
                 'order.style:style_id,style_no,style_name',
+                'style:style_id,style_no,style_name,buyer_id',
+                'style.buyer:buyer_id,buyer_name',
                 'items.material:material_id,material_code,material_name,material_category',
                 'items.colour:colour_id,colour_name',
-                'items.size:size_id,size_code',
+                'items.size:size_id,size_label',
                 'items.uom:uom_id,uom_code',
                 'requestedBy:user_id,full_name',
                 'preparedBy:user_id,full_name',
@@ -48,6 +51,7 @@ class DesignRequestController extends Controller
             ])
             ->when(! ($filters['include_superseded'] ?? false), fn ($q) => $q->current())
             ->when($filters['po_id'] ?? null, fn ($q, $v) => $q->where('po_id', $v))
+            ->when($filters['style_id'] ?? null, fn ($q, $v) => $q->where('style_id', $v))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             // Design owes a sheet on a fresh request and on one sent back;
             // merchandising owes a decision on a submitted one.
@@ -69,9 +73,11 @@ class DesignRequestController extends Controller
                 'order:po_id,po_number,buyer_id,style_id,order_qty,confirmed_qty,delivery_date',
                 'order.buyer:buyer_id,buyer_name',
                 'order.style:style_id,style_no,style_name',
+                'style:style_id,style_no,style_name,buyer_id',
+                'style.buyer:buyer_id,buyer_name',
                 'items.material:material_id,material_code,material_name,material_category',
                 'items.colour:colour_id,colour_name',
-                'items.size:size_id,size_code',
+                'items.size:size_id,size_label',
                 'items.uom:uom_id,uom_code',
                 'requestedBy:user_id,full_name',
                 'preparedBy:user_id,full_name',
@@ -99,14 +105,19 @@ class DesignRequestController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        // Asked for by style — as soon as the style is fixed, with or without
+        // an order — or, as before, for one order.
         $input = $request->validate([
-            'po_id' => ['required', 'integer'],
+            'style_id' => ['required_without:po_id', 'nullable', 'integer'],
+            'po_id' => ['required_without:style_id', 'nullable', 'integer'],
             'remarks' => ['nullable', 'string', 'max:500'],
         ]);
 
-        return ApiResponse::created(
-            $this->row($this->requests->raise($input['po_id'], $input['remarks'] ?? null))
-        );
+        $raised = ! empty($input['style_id'])
+            ? $this->requests->raiseForStyle((int) $input['style_id'], $input['remarks'] ?? null)
+            : $this->requests->raise((int) $input['po_id'], $input['remarks'] ?? null);
+
+        return ApiResponse::created($this->row($raised->load(['style', 'style.buyer', 'order', 'items'])));
     }
 
     public function replaceLines(Request $request, int $id): JsonResponse
@@ -119,6 +130,7 @@ class DesignRequestController extends Controller
             'lines.*.colour_id' => ['nullable', 'integer'],
             'lines.*.size_id' => ['nullable', 'integer'],
             'lines.*.wastage_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'lines.*.yarn_count' => ['nullable', 'string', 'max:40'],
             'lines.*.remarks' => ['nullable', 'string', 'max:255'],
         ]);
 
@@ -171,15 +183,20 @@ class DesignRequestController extends Controller
 
     private function row(DesignConsumptionRequest $r, bool $withHistory = false): array
     {
-        $orderQty = (float) ($r->order?->confirmed_qty ?: $r->order?->order_qty ?: 0);
+        // A style sheet has no one order: what the style's orders come to is
+        // worked out where the yarn is ordered, order by order.
+        $orderQty = $r->isForStyle() ? 0.0 : (float) ($r->order?->confirmed_qty ?: $r->order?->order_qty ?: 0);
+        $style = $r->order?->style ?? $r->style;
 
         $row = [
             'id' => $r->request_id,
             'po_id' => $r->po_id,
+            'style_id' => $r->style_id,
+            'for' => $r->isForStyle() ? 'style' : 'order',
             'po_number' => $r->order?->po_number,
-            'buyer' => $r->order?->buyer?->buyer_name,
-            'style_no' => $r->order?->style?->style_no,
-            'style_name' => $r->order?->style?->style_name,
+            'buyer' => $r->order?->buyer?->buyer_name ?? $r->style?->buyer?->buyer_name,
+            'style_no' => $style?->style_no,
+            'style_name' => $style?->style_name,
             'order_qty' => $orderQty,
             'delivery_date' => $r->order?->delivery_date?->toDateString(),
             'revision_no' => (int) $r->revision_no,
@@ -202,10 +219,11 @@ class DesignRequestController extends Controller
                 'category' => $item->material?->material_category,
                 'colour' => $item->colour?->colour_name,
                 'colour_id' => $item->colour_id,
-                'size' => $item->size?->size_code,
+                'size' => $item->size?->size_label,
                 'size_id' => $item->size_id,
                 'uom' => $item->uom?->uom_code,
                 'uom_id' => $item->uom_id,
+                'yarn_count' => $item->yarn_count,
                 'consumption_per_unit' => (float) $item->consumption_per_unit,
                 'wastage_pct' => (float) $item->wastage_pct,
                 // Generated from the two above: a sheet cannot state a gross
@@ -213,7 +231,7 @@ class DesignRequestController extends Controller
                 'gross_per_unit' => (float) $item->gross_per_unit,
                 // What the whole order comes to at this figure, which is the
                 // number sourcing actually buys against.
-                'order_total' => round((float) $item->gross_per_unit * $orderQty, 3),
+                'order_total' => $r->isForStyle() ? null : round((float) $item->gross_per_unit * $orderQty, 3),
                 'remarks' => $item->remarks,
             ])->values(),
         ];
@@ -222,7 +240,9 @@ class DesignRequestController extends Controller
             // The revisions that came before. They are what somebody may
             // already have bought against.
             $row['history'] = DesignConsumptionRequest::query()
-                ->where('po_id', $r->po_id)
+                ->when($r->isForStyle(),
+                    fn ($q) => $q->whereNull('po_id')->where('style_id', $r->style_id),
+                    fn ($q) => $q->where('po_id', $r->po_id))
                 ->where('request_id', '!=', $r->request_id)
                 ->orderByDesc('revision_no')
                 ->get(['request_id', 'revision_no', 'status', 'approved_at', 'remarks'])

@@ -63,6 +63,9 @@ class PreBookingService
             'gauge_id' => $input['gauge_id'] ?? null,
             'booking_month' => $month,
             'booking_qty' => $input['booking_qty'],
+            // Minutes per piece the booking is planned at. Without it the booking
+            // holds no machine time on the production dashboard.
+            'costing_minutes' => $input['costing_minutes'] ?? null,
             'inspection_date' => $input['inspection_date'] ?? null,
             'status' => 'Pending',
             'remarks' => $input['remarks'] ?? null,
@@ -99,7 +102,7 @@ class PreBookingService
 
         $fields = array_intersect_key($input, array_flip([
             'booking_qty', 'confirmed_qty', 'style_id', 'season_id', 'gauge_id',
-            'inspection_date', 'remarks',
+            'costing_minutes', 'inspection_date', 'remarks',
         ]));
 
         if (array_key_exists('booking_month', $input)) {

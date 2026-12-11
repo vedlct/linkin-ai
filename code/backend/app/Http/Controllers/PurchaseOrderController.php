@@ -6,6 +6,9 @@ use App\Models\PoFieldDefinition;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderExtra;
 use App\Services\OrderMaterialViewService;
+use App\Services\MasterSchedule\MyOrders;
+use App\Services\MasterSchedule\ScheduleApprovals;
+use App\Services\MasterSchedule\ScheduleRow;
 use App\Services\PurchaseOrderService;
 use App\Services\WorkflowService;
 use App\Support\ActingContext;
@@ -39,7 +42,9 @@ class PurchaseOrderController extends Controller
             'style_id' => ['nullable', 'integer'],
             'order_type' => ['nullable', 'in:SAMPLE,BULK'],
             'search' => ['nullable', 'string', 'max:60'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
+            // Up to a thousand at a time: the order book is a few thousand
+            // orders, and the screens that list it read all of them.
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:1000'],
             // The yarn and accessories columns the PO list draws beside every
             // order. Asked for, because most callers do not want five extra
             // queries for figures they will not show.
@@ -48,7 +53,7 @@ class PurchaseOrderController extends Controller
 
         $page = PurchaseOrder::query()
             ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge',
-                'createdBy:user_id,full_name',])
+                'createdBy:user_id,full_name', 'brand:brand_id,brand_name'])
             ->when($filters['status_id'] ?? null, fn ($q, $v) => $q->where('status_id', $v))
             ->when($filters['status_code'] ?? null, fn ($q, $v) => $q->whereHas(
                 'status', fn ($s) => $s->where('status_code', $v)
@@ -60,10 +65,13 @@ class PurchaseOrderController extends Controller
                 $q->where(function ($w) use ($v) {
                     $w->where('po_number', 'like', "%{$v}%")
                         ->orWhere('item_name_code', 'like', "%{$v}%")
+                        ->orWhere('schedule_buyer_label', 'like', "%{$v}%")
                         ->orWhereHas('style', fn ($s) => $s->where('style_no', 'like', "%{$v}%"))
                         ->orWhereHas('buyer', fn ($b) => $b->where('buyer_name', 'like', "%{$v}%"));
                 });
             })
+            // A merchandiser's list is their own orders, as on My PO.
+            ->when(MyOrders::appliesTo(ActingContext::user()), fn ($q) => MyOrders::scope($q, ActingContext::user()))
             ->orderByDesc('order_date')
             ->orderByDesc('po_id')
             ->paginate($filters['per_page'] ?? 50);
@@ -74,10 +82,30 @@ class PurchaseOrderController extends Controller
             )
             : [];
 
+        // Each order's own fields, read in one go for the page rather than one
+        // query per order.
+        $extras = PurchaseOrderExtra::query()
+            ->whereIn('po_id', collect($page->items())->pluck('po_id'))
+            ->get(['po_id', 'field_key', 'field_value'])
+            ->groupBy('po_id')
+            ->map(fn ($rows) => $rows->pluck('field_value', 'field_key'));
+
+        // What is waiting for the GM on these orders, likewise in one go.
+        $waiting = ScheduleApprovals::waiting(collect($page->items())->pluck('po_id')->map(fn ($id) => (int) $id)->all())
+            ->groupBy('po_id');
+
+        // Each order's consumption sheet, so the list offers approving it only
+        // where there is one waiting.
+        $sheets = \App\Services\DesignRequestService::sheetsFor(collect($page->items())->pluck('po_id')->all());
+
         return ApiResponse::paginated(
             $page,
             collect($page->items())
-                ->map(fn ($po) => $this->present($po) + array_filter([
+                ->map(fn ($po) => $this->present($po, extras: $extras[$po->po_id] ?? collect(), waiting: $waiting[$po->po_id] ?? collect()) + [
+                    'consumption_sheet' => isset($sheets[(int) $po->po_id])
+                        ? ['id' => (int) $sheets[(int) $po->po_id]->request_id, 'status' => $sheets[(int) $po->po_id]->status]
+                        : null,
+                ] + array_filter([
                     'materials' => $materials[$po->po_id] ?? null,
                 ], fn ($value) => $value !== null))
                 ->values()
@@ -159,7 +187,7 @@ class PurchaseOrderController extends Controller
 
         $newOrders = PurchaseOrder::query()
             ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge',
-                'createdBy:user_id,full_name',])
+                'createdBy:user_id,full_name', 'brand:brand_id,brand_name'])
             ->whereHas('status', fn ($q) => $q->whereIn('status_code', ['DRAFT', 'CREATED']))
             ->orderByDesc('po_id')
             ->limit(12)
@@ -167,7 +195,7 @@ class PurchaseOrderController extends Controller
 
         $dueThisMonth = PurchaseOrder::query()
             ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge',
-                'createdBy:user_id,full_name',])
+                'createdBy:user_id,full_name', 'brand:brand_id,brand_name'])
             ->whereHas('status', fn ($q) => $q->where('is_terminal', 0))
             ->whereRaw('COALESCE(ccd, delivery_date) BETWEEN ? AND ?', [$monthStart, $monthEnd])
             ->orderByRaw('COALESCE(ccd, delivery_date)')
@@ -214,6 +242,21 @@ class PurchaseOrderController extends Controller
         $extras = $data['extras'] ?? [];
         unset($data['extras']);
 
+        // The form asks for BYR NAME rather than the buyer twice: the buyer is
+        // whoever the sheet already files that name under.
+        $data['buyer_id'] ??= $this->buyerFromLabel((string) ($data['schedule_buyer_label'] ?? ''));
+
+        // And the style by its number, made the first time it is ordered, as the
+        // master schedule makes it — or the sheet's STY column would be blank.
+        if (empty($data['style_id']) && trim((string) ($extras['style_no'] ?? '')) !== '') {
+            $data['style_id'] = $this->styleFromNumber(
+                (string) $extras['style_no'],
+                (int) $data['buyer_id'],
+                $data['item_name_code'] ?? $extras['style_name'] ?? null,
+                $data['schedule_yarn_composition'] ?? null,
+            );
+        }
+
         $order = $this->orders->create($data);
 
         $this->saveExtras($order, $extras);
@@ -221,6 +264,90 @@ class PurchaseOrderController extends Controller
         return ApiResponse::created(
             $this->present($order->load(['buyer', 'style', 'status.stage', 'gauge', 'items']), detailed: true)
         );
+    }
+
+    /**
+     * Put the ticked orders on the master schedule.
+     *
+     * From the PO list, several at once: an order not on the GM's sheet —
+     * kept off it, or with no month — goes onto its month, the month it is to
+     * be inspected or delivered in where none was set. Put there by somebody
+     * who does not keep the schedule, it waits for the GM or the administrator
+     * as any new row does; put there by them, it simply is there.
+     */
+    public function sendToSchedule(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'po_ids' => ['required', 'array', 'min:1', 'max:500'],
+            'po_ids.*' => ['integer'],
+        ]);
+
+        $user = ActingContext::user();
+
+        if (! $user?->canWriteModule('merchandise') && ! ScheduleApprovals::keepsTheSchedule($user)) {
+            return ApiResponse::error('not_your_step', 'Only merchandising, the GM or the administrator put orders on the master schedule.', 403);
+        }
+
+        $keeps = ScheduleApprovals::keepsTheSchedule($user);
+        $placed = [];
+        $already = 0;
+        $reminded = 0;
+
+        foreach (PurchaseOrder::query()->whereIn('po_id', $input['po_ids'])->get() as $order) {
+            if (ScheduleRow::monthOf($order) !== null) {
+                // Sent before and still waiting for the GM: tell them again.
+                $asked = DB::table('schedule_change_requests')
+                    ->where('po_id', $order->po_id)
+                    ->where('kind', 'new_row')
+                    ->where('status', 'pending')
+                    ->value('request_id');
+
+                if ($asked !== null && ! $keeps) {
+                    ScheduleApprovals::remind($order, (int) $asked, $user?->user_id);
+                    $reminded++;
+                } else {
+                    $already++;
+                }
+
+                continue;
+            }
+
+            $month = $order->schedule_month
+                ?? collect([$order->inspection_date, $order->delivery_date, $order->order_date])->filter()->first()
+                ?? now();
+
+            DB::transaction(function () use ($order, $month, $keeps, $user) {
+                $order->forceFill([
+                    'schedule_hidden' => 0,
+                    'schedule_month' => \Illuminate\Support\Carbon::parse($month)->startOfMonth()->toDateString(),
+                ]);
+                // A merchandiser's new order goes up YELLOW — new insert —
+                // unless somebody has already given it a colour of their own.
+                if (! $keeps && ! $order->schedule_highlight_is_manual) {
+                    $order->schedule_highlight = 'new-insert';
+                    $order->schedule_highlight_is_manual = 1;
+                }
+                $order->save();
+
+                if (! $keeps) {
+                    ScheduleApprovals::askForRow($order, $user?->user_id);
+                }
+            });
+
+            $placed[] = [
+                'po_id' => $order->po_id,
+                'po_number' => $order->po_number,
+                'month' => \Illuminate\Support\Carbon::parse($month)->format('Y-m'),
+            ];
+        }
+
+        return ApiResponse::ok([
+            'placed' => $placed,
+            'already' => $already,
+            'reminded' => $reminded,
+            // Whether they are on the sheet now, or waiting for the GM.
+            'approval' => ! $keeps,
+        ]);
     }
 
     public function update(int $id, Request $request): JsonResponse
@@ -239,6 +366,13 @@ class PurchaseOrderController extends Controller
 
         return ApiResponse::ok(
             $this->present($order->load(['buyer', 'style', 'status.stage', 'gauge', 'items']), detailed: true)
+            // What this save asked of the GM rather than changed, so the form
+            // can say so instead of looking as though it lost them.
+            + ['held_for_approval' => array_map(
+                fn ($column, $change) => ['column' => $column, 'head' => ScheduleApprovals::headOf($column), 'new_value' => $change['new']],
+                array_keys($this->orders->held),
+                $this->orders->held
+            )]
         );
     }
 
@@ -255,11 +389,90 @@ class PurchaseOrderController extends Controller
     }
 
     /**
+     * The stretch of the workflow each floor moves on, by the status it moves from.
+     *
+     * Knitting takes an order on once its materials are ready and hands it to
+     * Linking; Linking hands it to Finishing; Finishing makes it ready to ship.
+     * The production manager and planning see the floors' steps too.
+     */
+    private const FLOOR_STEPS = [
+        'knitting_user' => ['STORE_READY', 'SENT_TO_KNITTING', 'KNITTING_IN_PROGRESS', 'KNITTING_COMPLETED'],
+        'linking_user' => ['SENT_TO_LINKING', 'LINKING_IN_PROGRESS', 'LINKING_COMPLETED'],
+        'finishing_user' => ['SENT_TO_FINISHING', 'FINISHING_IN_PROGRESS'],
+        'planning_user' => ['STORE_READY'],
+        'production_user' => [
+            'STORE_READY', 'SENT_TO_KNITTING', 'KNITTING_IN_PROGRESS', 'KNITTING_COMPLETED',
+            'SENT_TO_LINKING', 'LINKING_IN_PROGRESS', 'LINKING_COMPLETED',
+            'SENT_TO_FINISHING', 'FINISHING_IN_PROGRESS',
+        ],
+    ];
+
+    /**
+     * The orders whose next move belongs to the caller's department.
+     *
+     * What a design, yarn or store user opens their dashboard to find: the
+     * orders sitting at a status only their role can move on from. Cancelled
+     * orders are left out — they cannot move until restored.
+     */
+    public function waitingForMe(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:60'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
+        ]);
+
+        $user = ActingContext::user();
+        $roleCode = DB::table('roles')->where('role_id', $user->role_id)->value('role_code');
+
+        // The floors' steps belong to no role in the workflow — any floor may
+        // make them — so each floor is given the stretch that is its own.
+        $floorFrom = self::FLOOR_STEPS[$roleCode] ?? [];
+
+        $page = PurchaseOrder::query()
+            ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge'])
+            ->where('is_cancelled', 0)
+            ->where(fn ($mine) => $mine
+                ->whereExists(fn ($q) => $q->from('po_status_transitions as t')
+                    ->whereColumn('t.from_status_id', 'purchase_orders.status_id')
+                    ->where('t.required_role_id', $user->role_id)
+                    ->where('t.requires_remark', 0))
+                ->when($floorFrom !== [], fn ($q) => $q->orWhereExists(fn ($f) => $f->from('po_status_transitions as t')
+                    ->join('po_statuses as fs', 'fs.status_id', '=', 't.from_status_id')
+                    ->whereColumn('t.from_status_id', 'purchase_orders.status_id')
+                    ->whereNull('t.required_role_id')
+                    ->where('t.requires_remark', 0)
+                    ->whereIn('fs.status_code', $floorFrom))))
+            ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(fn ($w) => $w
+                ->where('po_number', 'like', "%{$v}%")
+                ->orWhereHas('buyer', fn ($b) => $b->where('buyer_name', 'like', "%{$v}%"))))
+            ->orderByRaw('COALESCE(schedule_month, order_date)')
+            ->orderBy('po_id')
+            ->paginate($filters['per_page'] ?? 50);
+
+        return ApiResponse::paginated(
+            $page,
+            collect($page->items())
+                ->map(fn ($po) => $this->present($po) + [
+                    'schedule_month' => $po->schedule_month,
+                    'inspection_date' => $po->inspection_date,
+                    'next_moves' => array_values(array_filter(
+                        $this->workflow->allowedTransitions($po),
+                        fn ($t) => ! $t['requires_remark'] && ($t['required_role'] === $roleCode
+                            || ($t['required_role'] === null && in_array($po->status?->status_code, $floorFrom, true))),
+                    )),
+                ])
+                ->values()
+        );
+    }
+
+    /**
      * Move an order to its next status.
      *
-     * Whether the move is legal, and whether this role may make it, is decided
-     * by the database. A refusal arrives here as a domain rule and is passed to
-     * the caller with the reason the procedure gave.
+     * Whose move it is comes first: a step the workflow gives to a department
+     * is that department's (Admin may make any), and a step it gives to nobody
+     * in particular — the factory floors' — is for merchandising or production.
+     * Whether the move is legal at all is then decided by the database, and a
+     * refusal is passed back with the reason the procedure gave.
      */
     public function advance(int $id, Request $request): JsonResponse
     {
@@ -269,11 +482,54 @@ class PurchaseOrderController extends Controller
         ]);
 
         $order = PurchaseOrder::query()->findOrFail($id);
+        $user = ActingContext::user();
+
+        $step = DB::table('po_status_transitions as t')
+            ->join('po_statuses as s', 's.status_id', '=', 't.to_status_id')
+            ->where('t.from_status_id', $order->status_id)
+            ->where('s.status_code', $data['to_status'])
+            ->first(['t.required_role_id']);
+
+        $theirStep = $step !== null && $step->required_role_id !== null
+            && (int) $step->required_role_id === (int) $user->role_id;
+        $floorStep = $step !== null && $step->required_role_id === null && $user->canWriteModule('production');
+
+        if (! $theirStep && ! $floorStep && ! $user->canWriteModule('merchandise')) {
+            return ApiResponse::error(
+                'not_your_step',
+                'This move belongs to another department.',
+                403
+            );
+        }
+
         $order = $this->workflow->advance($order, $data['to_status'], $data['remarks'] ?? null);
 
         return ApiResponse::ok(
             $this->present($order->load(['buyer', 'style', 'status.stage', 'gauge', 'workflowHistory.toStatus', 'workflowHistory.changedBy']), detailed: true)
             + ['allowed_transitions' => $this->workflow->allowedTransitions($order)]
+        );
+    }
+
+    /**
+     * Send an order straight to a department: Design, Yarn, Store, Knitting,
+     * Linking, Finishing or Shipment. Merchandising's, as the PO list is.
+     */
+    public function sendTo(int $id, Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'to_status' => ['required', 'string', 'in:'.implode(',', WorkflowService::SEND_TO)],
+            'remarks' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        if (! ActingContext::user()->canWriteModule('merchandise')) {
+            return ApiResponse::error('not_your_step', 'Only merchandising sends an order between departments.', 403);
+        }
+
+        $order = PurchaseOrder::query()->findOrFail($id);
+        $order = $this->workflow->sendTo($order, $data['to_status'], $data['remarks'] ?? null);
+
+        return ApiResponse::ok(
+            $this->present($order->load(['buyer', 'style', 'status.stage', 'gauge']), detailed: true)
         );
     }
 
@@ -296,13 +552,93 @@ class PurchaseOrderController extends Controller
         );
     }
 
+    /**
+     * The buyer a BYR NAME belongs to.
+     *
+     * First as the sheet already files it — "J&J(ESS)- MUSHFIQ" is on 158
+     * orders, all of them Bestseller's — then by the brand or buyer it names,
+     * ignoring spacing and punctuation, then by the part before a bracket.
+     */
+    private function buyerFromLabel(string $label): int
+    {
+        $label = trim($label);
+        $house = str_contains($label, '- ') ? trim(substr($label, 0, strrpos($label, '- '))) : $label;
+        $squash = fn (?string $text) => preg_replace('/[^A-Z0-9]/', '', strtoupper((string) $text));
+
+        $found = $label === '' ? null : PurchaseOrder::query()->withoutCompanyScope()
+            ->whereNotNull('buyer_id')
+            ->where(function ($q) use ($label, $house) {
+                $q->whereRaw('UPPER(TRIM(schedule_buyer_label)) = ?', [strtoupper($label)])
+                    ->orWhereRaw('UPPER(TRIM(schedule_buyer_label)) LIKE ?', [strtoupper($house).'-%']);
+            })
+            ->groupBy('buyer_id')
+            ->orderByRaw('COUNT(*) DESC')
+            ->value('buyer_id');
+
+        if ($found === null && $house !== '') {
+            foreach ([$house, explode('(', $house)[0]] as $name) {
+                $want = $squash($name);
+                if ($want === '') {
+                    continue;
+                }
+
+                $brand = DB::table('buyer_brands')->get(['buyer_id', 'brand_name', 'brand_code'])
+                    ->first(fn ($b) => $squash($b->brand_name) === $want || $squash($b->brand_code) === $want);
+                $buyer = DB::table('buyers')->whereNull('deleted_at')->get(['buyer_id', 'buyer_name', 'buyer_code'])
+                    ->first(fn ($b) => $squash($b->buyer_name) === $want || $squash($b->buyer_code) === $want
+                        || $squash(explode('(', (string) $b->buyer_name)[0]) === $want);
+                $found = $brand?->buyer_id ?? $buyer?->buyer_id;
+
+                if ($found !== null) {
+                    break;
+                }
+            }
+        }
+
+        if ($found === null) {
+            throw new \App\Exceptions\DomainRuleException(
+                $label === ''
+                    ? 'Fill in BYR NAME — it says whose order this is.'
+                    : "BYR NAME \"{$label}\" does not name a buyer we know. Pick it from the list, or add the buyer under Master Data first.",
+                'unknown_buyer'
+            );
+        }
+
+        return (int) $found;
+    }
+
+    /** A style by its number — this buyer's if there is one — made the first time it is ordered. */
+    private function styleFromNumber(string $number, int $buyerId, ?string $name, ?string $quality): int
+    {
+        $number = mb_substr(trim(preg_replace('/\s+/', ' ', $number) ?? ''), 0, 60);
+
+        $existing = DB::table('styles')->whereRaw('UPPER(style_no) = ?', [mb_strtoupper($number)])
+            ->orderByRaw('buyer_id = ? DESC', [$buyerId])
+            ->value('style_id');
+
+        if ($existing !== null) {
+            return (int) $existing;
+        }
+
+        return (int) DB::table('styles')->insertGetId([
+            'company_id' => ActingContext::companyId(),
+            'style_no' => $number,
+            'style_name' => mb_substr(trim((string) $name) !== '' ? trim((string) $name) : $number, 0, 150),
+            'buyer_id' => $buyerId,
+            'quality' => $quality === null ? null : mb_substr($quality, 0, 120),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
     private function validated(Request $request, bool $creating = false): array
     {
         $required = $creating ? 'required' : 'sometimes';
 
         return $request->validate([
             'po_number' => ['nullable', 'string', 'max:40'],
-            'buyer_id' => [$required, 'integer'],
+            // On a new order the buyer may come from BYR NAME instead.
+            'buyer_id' => [$creating ? 'required_without:schedule_buyer_label' : 'sometimes', 'nullable', 'integer'],
             'style_id' => ['nullable', 'integer'],
             'season_id' => ['nullable', 'integer'],
             'production_unit_id' => ['nullable', 'integer'],
@@ -324,6 +660,32 @@ class PurchaseOrderController extends Controller
             'total_fabric_kg' => ['nullable', 'numeric', 'min:0'],
             'total_accessories_qty' => ['nullable', 'numeric', 'min:0'],
             'required_yarn_qty' => ['nullable', 'numeric', 'min:0'],
+            'costing_minutes' => ['nullable', 'numeric', 'min:0', 'max:9999'],
+            // The master schedule's columns, which are fields of the order.
+            'inspection_date' => ['nullable', 'date'],
+            'yarn_local_status' => ['nullable', 'string', 'max:120'],
+            'yarn_import_status' => ['nullable', 'string', 'max:120'],
+            'linking_yarn_status' => ['nullable', 'string', 'max:120'],
+            'trims_eta' => ['nullable', 'string', 'max:120'],
+            'attachment_note' => ['nullable', 'string', 'max:200'],
+            'elastic_note' => ['nullable', 'string', 'max:200'],
+            'production_status_note' => ['nullable', 'string', 'max:120'],
+            'projected_local_start' => ['nullable', 'date'],
+            'projected_import_start' => ['nullable', 'date'],
+            'lead_time_local_days' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'lead_time_import_days' => ['nullable', 'integer', 'min:0', 'max:999'],
+            'certificate' => ['nullable', 'string', 'max:60'],
+            'yarn_local_month' => ['nullable', 'string', 'max:20'],
+            'yarn_import_month' => ['nullable', 'string', 'max:20'],
+            'schedule_yarn_composition' => ['nullable', 'string', 'max:300'],
+            'merchandiser_name' => ['nullable', 'string', 'max:80'],
+            'gauge' => ['nullable', 'string', 'max:20'],
+            'schedule_buyer_label' => ['nullable', 'string', 'max:120'],
+            'brand' => ['nullable', 'string', 'max:100'],
+            'factory' => ['nullable', 'string', 'max:10'],
+            'schedule_month' => ['nullable', 'date'],
+            'schedule_highlight' => ['nullable', 'in:follow-up,pre-booking,new-insert,amendment,cancelled'],
+            'schedule_awareness' => ['nullable', 'string', 'max:5'],
             'items' => ['nullable', 'array'],
             'items.*.colour_id' => ['nullable', 'integer'],
             'items.*.size_id' => ['nullable', 'integer'],
@@ -390,14 +752,41 @@ class PurchaseOrderController extends Controller
      * the same field is called — a screen should not have to know which
      * endpoint a record came from.
      */
-    private function present(PurchaseOrder $po, bool $detailed = false): array
+    /** A date column as a plain date, whatever the model hands back for it. */
+    private static function day(mixed $value): ?string
     {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        return $value instanceof \DateTimeInterface ? $value->format('Y-m-d') : substr((string) $value, 0, 10);
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<string, string>|null  $extras  already read, when listing
+     */
+    private function present(
+        PurchaseOrder $po,
+        bool $detailed = false,
+        ?\Illuminate\Support\Collection $extras = null,
+        ?\Illuminate\Support\Collection $waiting = null,
+    ): array {
         $base = [
             'po_id' => $po->po_id,
             'po_number' => $po->po_number,
+            // Changes to this order the GM has not yet decided on. Until they
+            // do, the order reads as it did, here as on the schedule.
+            'schedule_pending' => ($pending = ($waiting ?? ScheduleApprovals::waiting([(int) $po->po_id])))
+                ->map(fn ($request) => ScheduleApprovals::present($request))
+                ->values(),
+            // Where the order stands with the GM's master schedule: not sent
+            // yet, sent and waiting for approval, or on it.
+            'schedule_state' => ScheduleRow::monthOf($po) === null
+                ? 'not_sent'
+                : ($pending->contains(fn ($request) => $request->kind === 'new_row') ? 'waiting' : 'on_schedule'),
             // The buyer's own fields, so the form that saved them can show them
             // again. Keyed by field so a screen looks up what it needs.
-            'extras' => PurchaseOrderExtra::query()
+            'extras' => $extras ?? PurchaseOrderExtra::query()
                 ->where('po_id', $po->po_id)
                 ->pluck('field_value', 'field_key'),
             'order_type' => $po->order_type,
@@ -424,6 +813,8 @@ class PurchaseOrderController extends Controller
             'currency_code' => $po->currency_code,
             'unit_price' => $po->unit_price,
             'order_value' => $po->order_value,
+            'costing_minutes' => $po->costing_minutes,
+            'total_minutes' => $po->total_minutes,
             'order_date' => $po->order_date?->toDateString(),
             'delivery_date' => $po->delivery_date?->toDateString(),
             'ccd' => $po->ccd?->toDateString(),
@@ -431,9 +822,48 @@ class PurchaseOrderController extends Controller
             // Who raised the order, which in this building is who answers
             // for it. The management report has a column for this name and
             // had been filling it in from a list of demo users.
-            'merchandiser' => $po->createdBy?->full_name,
+            'merchandiser' => $po->merchandiser_name ?: $po->createdBy?->full_name,
             'pp_status' => $po->pp_status,
             'shipment_sample' => $po->shipment_sample,
+            'remarks' => $po->remarks,
+            'yarn_eta' => self::day($po->yarn_eta),
+            // The Design block of the PO list.
+            'total_yarn_kg' => $po->total_yarn_kg === null ? null : (float) $po->total_yarn_kg,
+            'total_fabric_kg' => $po->total_fabric_kg === null ? null : (float) $po->total_fabric_kg,
+            'total_accessories_qty' => $po->total_accessories_qty === null ? null : (float) $po->total_accessories_qty,
+            // The master schedule's columns, as fields of the order: the same
+            // values the GM's sheet shows on this order's row.
+            'schedule' => [
+                'month' => self::day($po->schedule_month),
+                // Where on the month's sheet the row sits, so a list can keep
+                // the sheet's order.
+                'line' => $po->schedule_line === null ? null : (int) $po->schedule_line,
+                'inspection_date' => self::day($po->inspection_date),
+                'yarn_local_status' => $po->yarn_local_status,
+                'yarn_import_status' => $po->yarn_import_status,
+                'linking_yarn_status' => $po->linking_yarn_status,
+                'trims_eta' => $po->trims_eta,
+                'attachment_note' => $po->attachment_note,
+                'elastic_note' => $po->elastic_note,
+                'production_status_note' => $po->production_status_note,
+                'projected_local_start' => self::day($po->projected_local_start),
+                'projected_import_start' => self::day($po->projected_import_start),
+                'lead_time_local_days' => $po->lead_time_local_days,
+                'lead_time_import_days' => $po->lead_time_import_days,
+                'certificate' => $po->certificate,
+                'yarn_local_month' => $po->yarn_local_month,
+                'yarn_import_month' => $po->yarn_import_month,
+                'yarn_composition' => $po->schedule_yarn_composition ?? $po->style?->quality,
+                'style_details' => $po->schedule_style_details ?? $po->item_name_code,
+                'buyer_label' => $po->schedule_buyer_label,
+                'brand' => $po->brand?->brand_name,
+                'total_minutes' => $po->total_minutes === null ? null : (float) $po->total_minutes,
+                'merchandiser_name' => $po->merchandiser_name,
+                'highlight' => $po->is_cancelled ? 'cancelled' : $po->schedule_highlight,
+                'awareness' => (bool) $po->schedule_awareness,
+                'is_cancelled' => (bool) $po->is_cancelled,
+                'factory' => (int) $po->company_id === 2 ? 'DSIL' : 'BWSL',
+            ],
         ];
 
         if (! $detailed) {

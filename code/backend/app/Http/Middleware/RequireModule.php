@@ -11,6 +11,9 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * Gate a route on a module, and on whether the caller may write in it.
  *
+ * Used as module:budget or module:budget,write — or module:design|merchandise
+ * for data two departments work on together, opened by either.
+ *
  * Used as module:budget or module:budget,write. Read and write are separate
  * because the roles genuinely differ: a management user reads the budget module
  * without being able to move a single figure in it.
@@ -30,7 +33,20 @@ class RequireModule
         }
 
         $permissions = $user->modulePermissions();
-        $granted = $permissions[$module] ?? null;
+
+        // Any one of the modules named will do.
+        $granted = null;
+        $named = explode('|', $module);
+
+        foreach ($named as $one) {
+            $access = $permissions[$one] ?? null;
+
+            if ($access !== null && $access['read'] && ($granted === null || ($level === 'write' && $access['write']))) {
+                $granted = $access;
+            }
+        }
+
+        $module = implode(' or ', $named);
 
         if ($granted === null || ! $granted['read']) {
             return ApiResponse::error(

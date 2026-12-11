@@ -16,6 +16,7 @@ import { DataTable } from "@/components/shared/data-table"
 import { EmptyState } from "@/components/shared/empty-state"
 import { LoadingState } from "@/components/shared/loading-state"
 import { MetricCard } from "@/components/shared/metric-card"
+import { OrdersWaitingForMe } from "@/components/shared/orders-waiting-for-me"
 import { PageHeader } from "@/components/shared/page-header"
 import { RecordFormModal } from "@/components/shared/record-form-modal"
 import { SearchFilterBar } from "@/components/shared/search-filter-bar"
@@ -28,7 +29,6 @@ import {
   useGetDesignQueueSummaryQuery,
   useGetDesignRequestQuery,
   useGetDesignRequestsQuery,
-  useGetMerchandiseOrdersQuery,
   useGetReferenceDataQuery,
   useRejectDesignRequestMutation,
   useReplaceDesignLinesMutation,
@@ -74,11 +74,17 @@ type LineDraft = {
   uom_id: string
   colour_id: string
   size_id: string
+  yarn_count: string
   consumption_per_unit: string
   wastage_pct: string
 }
 
-export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merchandising" | "all" }) {
+/**
+ * queue: "design" — what Design owes; "merchandising" — what waits for an
+ * approval; "merchandise" — the merchandiser's own view, every sheet they asked
+ * for, including the ones still with Design; "all" — the Design dashboard.
+ */
+export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merchandising" | "merchandise" | "all" }) {
   const { user } = useAuth()
   const isDesign = user?.role === "design_user" || user?.role === "super_admin"
   const isMerchandising =
@@ -88,11 +94,10 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
   const [search, setSearch] = useState("")
   const [openId, setOpenId] = useState<number | null>(null)
 
-  const requests = useGetDesignRequestsQuery(queue === "all" ? undefined : { queue })
+  const requests = useGetDesignRequestsQuery(queue === "all" || queue === "merchandise" ? undefined : { queue })
   const summary = useGetDesignQueueSummaryQuery(undefined)
   const detail = useGetDesignRequestQuery(openId as number, { skip: openId === null })
-  const orders = useGetMerchandiseOrdersQuery(undefined)
-  const reference = useGetReferenceDataQuery("materials,units,colours,sizes")
+  const reference = useGetReferenceDataQuery("materials,units,colours,sizes,styles")
 
   const [raise, raising] = useCreateDesignRequestMutation()
   const [saveLines, savingLines] = useReplaceDesignLinesMutation()
@@ -107,7 +112,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
   const [editing, setEditing] = useState<number | null>(null)
   const [drafts, setDrafts] = useState<LineDraft[]>([])
 
-  const raiseForm = useForm<{ po_id: string; remarks: string }>()
+  const raiseForm = useForm<{ style_id: string; remarks: string }>()
   const reasonForm = useForm<{ reason: string }>()
 
   const all = useMemo(() => requests.data ?? [], [requests.data])
@@ -115,6 +120,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
   const units = useMemo(() => reference.data?.units ?? [], [reference.data])
   const colours = useMemo(() => reference.data?.colours ?? [], [reference.data])
   const sizes = useMemo(() => reference.data?.sizes ?? [], [reference.data])
+  const styles = useMemo(() => reference.data?.styles ?? [], [reference.data])
 
   const rows = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -143,6 +149,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
             uom_id: String(line.uom_id),
             colour_id: line.colour_id ? String(line.colour_id) : "",
             size_id: line.size_id ? String(line.size_id) : "",
+            yarn_count: line.yarn_count ?? "",
             consumption_per_unit: String(line.consumption_per_unit),
             wastage_pct: String(line.wastage_pct),
           }))
@@ -152,6 +159,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
               uom_id: "",
               colour_id: "",
               size_id: "",
+              yarn_count: "",
               consumption_per_unit: "",
               wastage_pct: "0",
             },
@@ -173,8 +181,10 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
             row.id === openId && "text-primary underline"
           )}
         >
-          {row.po_number ?? `#${row.po_id}`}
-          <span className="block text-xs font-normal text-muted-foreground">{row.buyer ?? dash}</span>
+          {row.for === "style" ? "Style sheet" : row.po_number ?? `#${row.po_id}`}
+          <span className="block text-xs font-normal text-muted-foreground">
+            {row.for === "style" ? "All orders of this style" : row.buyer ?? dash}
+          </span>
         </button>
       ),
     },
@@ -193,7 +203,8 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
       header: "Order",
       className: "text-right",
       value: (row) => row.order_qty,
-      render: (row) => <span className="tabular-nums">{qty(row.order_qty)}</span>,
+      render: (row) =>
+        row.for === "style" ? dash : <span className="tabular-nums">{qty(row.order_qty)}</span>,
     },
     {
       key: "delivery_date",
@@ -342,7 +353,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
             <Button
               type="button"
               onClick={() => {
-                raiseForm.reset({ po_id: "", remarks: "" })
+                raiseForm.reset({ style_id: "", remarks: "" })
                 setRaiseShown(true)
               }}
             >
@@ -352,6 +363,8 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
           ) : null
         }
       />
+
+      {queue === "design" || queue === "all" ? <OrdersWaitingForMe /> : null}
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard
@@ -377,7 +390,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
         filters={["Everything", "With Design", "Awaiting approval", "Sent back", "Approved"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by order, buyer or style"
+        searchPlaceholder="Search by PO, buyer or style"
         searchValue={search}
         onSearchChange={setSearch}
         compact
@@ -391,7 +404,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
       ) : rows.length === 0 ? (
         <EmptyState
           title="Nothing is waiting"
-          description="Merchandising asks for a sheet against an order; Design works out what one garment takes."
+          description="Merchandising asks for a style's consumption; Design works out what one garment takes."
         />
       ) : (
         <DataTable columns={columns} data={rows} searchable={false} />
@@ -426,6 +439,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
                 consumption_per_unit: Number(draft.consumption_per_unit),
                 ...(draft.colour_id ? { colour_id: Number(draft.colour_id) } : {}),
                 ...(draft.size_id ? { size_id: Number(draft.size_id) } : {}),
+                ...(draft.yarn_count.trim() ? { yarn_count: draft.yarn_count.trim() } : {}),
                 ...(draft.wastage_pct ? { wastage_pct: Number(draft.wastage_pct) } : {}),
               }))
 
@@ -449,17 +463,17 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
 
       <RecordFormModal
         open={raiseShown}
-        title="Ask Design for a sheet"
-        description="One outstanding request per order — asking twice does not get an answer twice."
+        title="Ask Design for consumption"
+        description="Ask as soon as the style is confirmed — before the PO, with it or after it. Every order of the style uses this sheet."
         fields={[
           {
-            name: "po_id",
-            label: "Order",
+            name: "style_id",
+            label: "Style",
             type: "select",
             required: true,
-            options: (orders.data ?? []).map((order) => ({
-              label: [order.poNumber, order.style].filter(Boolean).join(" · "),
-              value: order.id,
+            options: styles.map((style) => ({
+              label: [style.code, style.name].filter(Boolean).join(" · "),
+              value: String(style.id),
             })),
           },
           {
@@ -476,7 +490,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
         onReset={() => raiseForm.reset()}
         onSubmit={raiseForm.handleSubmit(async (values) => {
           const result = await raise({
-            po_id: Number(values.po_id),
+            style_id: Number(values.style_id),
             ...(values.remarks ? { remarks: values.remarks } : {}),
           })
 
@@ -581,11 +595,11 @@ function SheetPanel({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-            {request.po_number ?? `#${request.po_id}`} · {request.style_no ?? dash} · revision{" "}
+            {request.for === "style" ? "Style sheet" : request.po_number ?? `#${request.po_id}`} · {request.style_no ?? dash} · revision{" "}
             {request.revision_no}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {qty(request.order_qty)} garments
+            {request.for === "style" ? "For every order of this style" : `${qty(request.order_qty)} garments`}
             {request.requested_by ? ` · asked by ${request.requested_by}` : ""}
             {request.approved_by ? ` · approved by ${request.approved_by}` : ""}
           </p>
@@ -689,6 +703,20 @@ function SheetPanel({
               </select>
 
               <input
+                aria-label="Yarn count"
+                placeholder="Count, e.g. 2/32 Nm"
+                className={fieldClass}
+                value={draft.yarn_count}
+                onChange={(event) =>
+                  onDraftsChange(
+                    drafts.map((row, rowIndex) =>
+                      rowIndex === index ? { ...row, yarn_count: event.target.value } : row
+                    )
+                  )
+                }
+              />
+
+              <input
                 aria-label="Per garment"
                 type="number"
                 step="any"
@@ -768,6 +796,7 @@ function SheetPanel({
                   uom_id: "",
                   colour_id: "",
                   size_id: "",
+                  yarn_count: "",
                   consumption_per_unit: "",
                   wastage_pct: "0",
                 },
@@ -794,6 +823,7 @@ function SheetPanel({
                 <th className="p-2">Material</th>
                 <th className="p-2">Colour</th>
                 <th className="p-2">Size</th>
+                <th className="p-2">Count</th>
                 <th className="p-2 text-right">Per garment</th>
                 <th className="p-2 text-right">Waste</th>
                 <th className="p-2 text-right">Gross</th>
@@ -809,6 +839,7 @@ function SheetPanel({
                   </td>
                   <td className="p-2 text-xs">{line.colour ?? "any"}</td>
                   <td className="p-2 text-xs">{line.size ?? "any"}</td>
+                  <td className="p-2 text-xs">{line.yarn_count ?? dash}</td>
                   <td className="p-2 text-right tabular-nums">
                     {line.consumption_per_unit} {line.uom}
                   </td>

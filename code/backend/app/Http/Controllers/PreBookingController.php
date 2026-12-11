@@ -135,6 +135,7 @@ class PreBookingController extends Controller
             'style_id' => ['nullable', 'integer'],
             'season_id' => ['nullable', 'integer'],
             'gauge_id' => ['nullable', 'integer'],
+            'costing_minutes' => ['nullable', 'numeric', 'min:0', 'max:9999'],
             'inspection_date' => ['nullable', 'date'],
             'remarks' => ['nullable', 'string', 'max:500'],
         ]);
@@ -153,6 +154,7 @@ class PreBookingController extends Controller
             'style_id' => ['nullable', 'integer'],
             'season_id' => ['nullable', 'integer'],
             'gauge_id' => ['nullable', 'integer'],
+            'costing_minutes' => ['nullable', 'numeric', 'min:0', 'max:9999'],
             'inspection_date' => ['nullable', 'date'],
             'remarks' => ['nullable', 'string', 'max:500'],
         ]);
@@ -240,6 +242,9 @@ class PreBookingController extends Controller
             'gauge' => $b->gauge?->gauge_code,
             'booking_month' => $b->booking_month?->toDateString(),
             'booking_qty' => (float) $b->booking_qty,
+            'costing_minutes' => $b->costing_minutes !== null ? (float) $b->costing_minutes : null,
+            // Machine minutes the booking holds: quantity × costing minutes.
+            'total_minutes' => (float) $b->total_minutes,
             // What somebody declared, and what actually came — reported apart.
             'declared_confirmed_qty' => (float) $b->confirmed_qty,
             'linked_qty' => $linked,

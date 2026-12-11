@@ -61,17 +61,19 @@ class StockLedgerController extends Controller
                 'stock_item_id',
                 DB::table('stock_items')->select('stock_item_id')->where('material_id', $v)
             ))
-            ->when($filters['search'] ?? null, fn ($q, $v) => $q->whereIn(
-                'stock_item_id',
-                DB::table('stock_items AS si')
-                    ->join('materials AS m', 'm.material_id', '=', 'si.material_id')
-                    ->select('si.stock_item_id')
-                    ->where(function ($w) use ($v) {
-                        $w->where('si.lot_no', 'like', "%{$v}%")
-                            ->orWhere('m.material_code', 'like', "%{$v}%")
-                            ->orWhere('m.material_name', 'like', "%{$v}%");
-                    })
-            ))
+            ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(fn ($found) => $found
+                ->whereIn(
+                    'stock_item_id',
+                    DB::table('stock_items AS si')
+                        ->join('materials AS m', 'm.material_id', '=', 'si.material_id')
+                        ->select('si.stock_item_id')
+                        ->where(function ($w) use ($v) {
+                            $w->where('si.lot_no', 'like', "%{$v}%")
+                                ->orWhere('m.material_code', 'like', "%{$v}%")
+                                ->orWhere('m.material_name', 'like', "%{$v}%");
+                        })
+                )
+                ->orWhereHas('order', fn ($o) => $o->where('po_number', 'like', "%{$v}%"))))
             ->orderByDesc('movement_id')
             ->paginate($filters['per_page'] ?? 100);
 
@@ -133,6 +135,7 @@ class StockLedgerController extends Controller
                 'location:location_id,location_code,location_name,location_type',
                 'supplier:supplier_id,supplier_name',
                 'unitOfMeasure:uom_id,uom_code',
+                'order:po_id,po_number',
             ])
             ->when($filters['po_id'] ?? null, fn ($q, $v) => $q->where('po_id', $v))
             ->when($filters['in_stock_only'] ?? false, fn ($q) => $q->where('qty_on_hand', '>', 0))
@@ -146,6 +149,7 @@ class StockLedgerController extends Controller
             ))
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(function ($w) use ($v) {
                 $w->where('lot_no', 'like', "%{$v}%")
+                    ->orWhereHas('order', fn ($o) => $o->where('po_number', 'like', "%{$v}%"))
                     ->orWhereIn('material_id', DB::table('materials')
                         ->select('material_id')
                         ->where(function ($m) use ($v) {
@@ -170,6 +174,7 @@ class StockLedgerController extends Controller
             'location_type' => $lot->location?->location_type,
             'supplier' => $lot->supplier?->supplier_name,
             'po_id' => $lot->po_id,
+            'po_number' => $lot->order?->po_number,
             'uom' => $lot->unitOfMeasure?->uom_code,
             'qty_received' => (float) $lot->qty_received,
             'qty_issued' => (float) $lot->qty_issued,

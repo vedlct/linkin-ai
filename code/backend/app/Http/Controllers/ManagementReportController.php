@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\Reports\ProductionDashboard;
 use App\Support\ActingContext;
 use App\Support\ApiResponse;
 use Illuminate\Database\Query\Builder;
@@ -185,6 +186,36 @@ class ManagementReportController extends Controller
             ->get();
 
         return ApiResponse::ok($rows);
+    }
+
+    /**
+     * The GM's production dashboard: capacity against booking by gauge group,
+     * the month's order pipeline, yarn that has not arrived for inspections
+     * that are close, shipped value, the largest buyers, the machines, and
+     * minutes by month and gauge group.
+     *
+     * Unlike the reports above it is assembled rather than read from one view
+     * — eight figures from six tables — so the arithmetic lives in one service
+     * the tests hold to the master schedule's own totals. Scoped to the acting
+     * company unless both companies are asked for, like the production summary.
+     */
+    public function productionDashboard(Request $request): JsonResponse
+    {
+        $filters = $request->validate([
+            'month' => ['nullable', 'date_format:Y-m'],
+            'both_companies' => ['nullable', 'boolean'],
+        ]);
+
+        $both = (bool) ($filters['both_companies'] ?? false);
+        $companyId = ActingContext::companyId();
+
+        if (! $both && $companyId === null) {
+            return ApiResponse::ok([]);
+        }
+
+        return ApiResponse::ok(
+            (new ProductionDashboard($both ? null : $companyId))->build($filters['month'] ?? null)
+        );
     }
 
     /**

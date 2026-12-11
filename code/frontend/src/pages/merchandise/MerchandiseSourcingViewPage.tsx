@@ -253,7 +253,7 @@ export function MerchandiseSourcingViewPage() {
         filters={["Still coming", "Tight", "Late", "Everything"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by order, buyer, style, item or supplier"
+        searchPlaceholder="Search by PO, order, buyer, style, item or supplier"
         searchValue={search}
         onSearchChange={setSearch}
         compact

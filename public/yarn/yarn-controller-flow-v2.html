@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yarn Controller · Flow prototype</title>
+<style>
+:root{--ink:#1F1F1E;--mut:#5F5E5A;--line:#E0DED6;--bg:#FAFAF8;--g:#1D6F5B}
+*{box-sizing:border-box}
+body{margin:0;font-family:Inter,system-ui,Segoe UI,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:#fff;border-bottom:1px solid var(--line);padding:12px 32px;display:flex;align-items:center;gap:24px;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+header b{font-size:16px}nav{display:flex;gap:8px;flex:1;flex-wrap:wrap}
+nav button{height:40px;padding:0 16px;border:1px solid #CFCCC2;background:#fff;border-radius:8px;font-size:14px;cursor:pointer;color:var(--ink)}
+nav button.on{background:var(--g);border-color:var(--g);color:#fff}
+.bd{display:inline-block;min-width:20px;margin-left:6px;padding:1px 6px;border-radius:99px;background:#FAEEDA;color:#6B3F05;font-size:12px}
+main{padding:24px 32px;max-width:1280px;margin:0 auto}
+h2{font-size:22px;margin:0 0 2px}h3{font-size:16px;margin:24px 0 8px}.sub{color:var(--mut);font-size:13px}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:16px;margin:14px 0}
+.grid{display:grid;gap:12px}.g5{grid-template-columns:repeat(5,1fr)}.g3{grid-template-columns:repeat(3,1fr)}@media(max-width:900px){.g5,.g3{grid-template-columns:repeat(2,1fr)}}.sc{overflow-x:auto}.act{display:flex;gap:6px;white-space:nowrap}table.w{min-width:1180px}td small{display:block;color:var(--mut);font-size:11px}
+label{display:block;font-size:12px;color:var(--mut);margin-bottom:4px}
+input,select{width:100%;height:38px;border:1px solid #CFCCC2;border-radius:8px;padding:0 10px;font-size:14px;background:#fff;color:var(--ink);font-family:inherit}
+input[type=checkbox]{width:18px;height:18px}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:760px}
+th{text-align:left;color:var(--mut);font-weight:500;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:5px 8px;border-bottom:1px solid #EEEDE6}td input,td select{height:34px}
+.n{text-align:right}td.n input{text-align:right}
+.btn{height:40px;padding:0 18px;border-radius:8px;border:1px solid var(--g);background:var(--g);color:#fff;font-size:14px;cursor:pointer}
+.btn.o{background:#fff;color:var(--g)}.btn.s{height:32px;padding:0 12px;font-size:13px}
+.bar{display:flex;gap:10px;justify-content:flex-end;margin-top:12px}
+.tag{font-size:12px;padding:3px 9px;border-radius:99px;background:#E8F3EF;color:#14574A;white-space:nowrap}
+.tag.w{background:#FAEEDA;color:#6B3F05}.tag.a{background:#F1EFE8;color:#444441}
+.grp td{background:#F1EFE8;font-weight:600;font-size:12px}.tot td{font-weight:600;border-top:1px solid #CFCCC2}
+.tabs{display:flex;gap:8px;margin:14px 0 0;flex-wrap:wrap}.tabs button{border:0;padding:6px 14px;border-radius:99px;background:#F1EFE8;cursor:pointer;font-size:13px}
+.tabs button.on{background:#E8F3EF;color:#14574A;font-weight:600}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1F1F1E;color:#fff;padding:10px 18px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header><b>Yarn Controller</b>
+<nav><button data-a="tab" data-v="pi">1 · PI Entry</button><button data-a="tab" data-v="rec">2 · Yarn Receiving<span class="bd" id="bq"></span></button><button data-a="tab" data-v="led">3 · Yarn Ledger<span class="bd" id="bl"></span></button></nav>
+<button class="btn o s" data-a="reset">Reset demo data</button></header>
+<main id="app"></main>
+<div id="toast"></div>
+<datalist id="comps"></datalist>
+<script>
+const KEY='yarnflow-v2';
+const M={merch:['Shazal','Mafuj'],buyer:['BEST SELLER','BEST SELLER (REBEL)','BEST SELLER (VEROMODA)'],
+sup:['DYNAMIC','SIMCO','DHAKA BEIJING','AKIJ TEX','F.ROOTS','GMS','HARNEST','HUBO','WANGS'],
+comp:['70% REC COTTON 30% REC POLYESTER 2/16','100% NYLON 2/70D','100% ORGANIC COTTON 2/32','95% NYLON 5% SPANDEX 20/70D'],
+types:['Delivery','Return','From Stock','Replacement']};
+const C0=M.comp[0];
+function seed(){const L=(id,colour,pq,po)=>({id,pi:'PI-0332',pidate:'2026-01-29',merch:'Shazal',buyer:'BEST SELLER (REBEL)',sup:'SIMCO',style:'JREBWO CALLUM',po,comp:C0,colour,pq,rq:pq,exp:'2026-02-05'});
+const R=(id,rec,date,line,qty,lot,qc)=>({id,rec,date,sup:'SIMCO',challan:'',type:'Delivery',line,qty,lot,trims:true,qc:qc?[qc]:[],draft:null});
+return{seq:{id:100,rec:3},lines:[L(1,'CROCKERY 401 Beige',6900,'PO-101'),L(2,'FOREST NIGHT D305',8400,'PO-101'),L(3,'LIGHT GREY MEL 105',700,'PO-102'),L(4,'BLACK 100',5800,'PO-102')],
+rows:[R(11,'REC-001','2026-01-29',4,4837,'LOT-01',{rev:1,date:'2026-01-30',acc:4817,rej:20,remark:'Shade variation'}),R(12,'REC-002','2026-01-31',3,708,'LOT-A',{rev:1,date:'2026-02-01',acc:708,rej:0,remark:''}),R(13,'REC-003','2026-02-03',4,982,'LOT-02',null)]}}
+function load(){try{const j=localStorage.getItem(KEY);if(j)return JSON.parse(j)}catch(e){}return seed()}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=n=>Number(n||0).toLocaleString('en-US');
+const today=()=>new Date().toISOString().slice(0,10);
+let S=load(),tab='pi',sub='led';
+const blankL=()=>({style:'',po:'',comp:C0,colour:'',pq:'',rq:'',exp:''});
+const blankR=()=>({line:'',qty:'',lot:'',trims:false});
+let pd={merch:M.merch[0],buyer:M.buyer[1],sup:M.sup[1],pi:'',date:today(),lines:[blankL()]};
+let rd={date:today(),sup:M.sup[1],challan:'',type:'Delivery',lines:[blankR()]};
+let fl={merch:'',buyer:'',style:''};
+const D={pd,rd,fl};
+const sum=(a,k)=>a.reduce((t,r)=>t+(+r[k]||0),0);
+const rowsOf=(l,f)=>S.rows.filter(r=>r.line===l.id&&f(r));
+const deliv=l=>sum(rowsOf(l,r=>r.type==='Delivery'||r.type==='Replacement'),'qty');
+const gross=l=>sum(rowsOf(l,r=>r.type!=='Return'),'qty');
+const rets=l=>sum(rowsOf(l,r=>r.type==='Return'),'qty');
+const cur=r=>r.qc[r.qc.length-1]||null;
+const editing=r=>r.type!=='Return'&&(r.qc.length===0||!!r.draft);
+const statusOf=r=>r.type==='Return'?'Returned':r.qc.length===0?'Awaiting QC':r.draft?'Revising':'Confirmed';
+const qcs=l=>rowsOf(l,r=>r.type!=='Return').map(r=>cur(r)||{});
+const accd=l=>sum(qcs(l),'acc');
+const rejd=l=>sum(qcs(l),'rej');
+const outs=l=>Math.max(l.pq-deliv(l),0);
+const bal=l=>accd(l)-rets(l)-l.rq;
+const lb=id=>S.lines.find(l=>l.id===id);
+const pendQC=()=>S.rows.filter(r=>r.type!=='Return'&&(r.qc.length===0||r.draft));
+const pendDel=()=>S.lines.filter(l=>l.pq-deliv(l)>0);
+const sel=(list,val,at)=>`<select ${at}>${list.map(o=>{const v=Array.isArray(o)?o[0]:o,t=Array.isArray(o)?o[1]:o;return `<option value="${esc(v)}"${String(v)===String(val)?' selected':''}>${esc(t)}</option>`}).join('')}</select>`;
+const fld=(l,h)=>`<div><label>${l}</label>${h}</div>`;
+const inp=(d,k,v,ex='',i)=>`<input data-d="${d}" data-k="${k}"${i!==undefined?` data-i="${i}"`:''} value="${esc(v)}" ${ex}>`;
+const sl=(d,k,list,v,r)=>sel(list,v,`data-d="${d}" data-k="${k}"${r?' data-r="1"':''}`);
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2600)}
+
+function viewPI(){
+const pis=[...new Set(S.lines.map(l=>l.pi))];
+const reg=pis.map(p=>{const L=S.lines.filter(l=>l.pi===p),q=sum(L,'pq'),d=L.reduce((t,l)=>t+deliv(l),0),st=d<=0?'Open':d<q?'Partial':'Closed';
+return `<tr><td>${esc(p)}</td><td>${esc(L[0].buyer)}</td><td>${esc(L[0].sup)}</td><td>${esc(L[0].merch)}</td><td class="n">${L.length}</td><td class="n">${fmt(q)}</td><td class="n">${fmt(d)}</td><td class="n">${fmt(Math.max(q-d,0))}</td><td><span class="tag${st==='Closed'?'':' w'}">${st}</span></td></tr>`}).join('');
+return `<h2>PI Entry</h2><div class="sub">Form 1 · PI handover ashle ekbar. Unit KG.</div>
+<div class="card"><div class="grid g5">
+${fld('Merchandiser',sl('pd','merch',M.merch,pd.merch))}${fld('Buyer',sl('pd','buyer',M.buyer,pd.buyer))}${fld('Supplier',sl('pd','sup',M.sup,pd.sup))}
+${fld('PI No',inp('pd','pi',pd.pi,'placeholder="PI-0334"'))}${fld('PI Date',inp('pd','date',pd.date,'type="date"'))}</div></div>
+<div class="card sc"><table><tr><th>Style</th><th>PO No</th><th>Composition</th><th>Colour</th><th class="n">PI Qty</th><th class="n">Required Qty</th><th>Expected</th><th></th></tr>
+${pd.lines.map((l,i)=>`<tr><td>${inp('pd','style',l.style,'',i)}</td><td>${inp('pd','po',l.po,'placeholder="PO No"',i)}</td><td>${inp('pd','comp',l.comp,'list="comps"',i)}</td><td>${inp('pd','colour',l.colour,'',i)}</td><td class="n">${inp('pd','pq',l.pq,'inputmode="numeric"',i)}</td><td class="n">${inp('pd','rq',l.rq,'inputmode="numeric" placeholder="= PI Qty"',i)}</td><td>${inp('pd','exp',l.exp,'type="date"',i)}</td><td><button class="btn o s" data-a="dell" data-i="${i}">Remove</button></td></tr>`).join('')}</table></div>
+<div class="bar"><button class="btn o" data-a="addl">+ Add line</button><button class="btn" data-a="savepi">Save PI</button></div>
+<h3>PI Register</h3><div class="card sc"><table><tr><th>PI No</th><th>Buyer</th><th>Supplier</th><th>Merchandiser</th><th class="n">Lines</th><th class="n">PI Qty</th><th class="n">Received</th><th class="n">Outstanding</th><th>Status</th></tr>${reg}</table></div>`}
+
+function viewRec(){
+const t=rd.type,opts=[['','Select PI line']].concat(S.lines.filter(l=>l.sup===rd.sup&&(t==='Delivery'?outs(l)>0:true)).map(l=>[l.id,`${l.pi} · ${l.po} · ${l.style} · ${l.colour} (out ${fmt(outs(l))})`]));
+rd.lines.forEach(x=>{if(x.line&&!opts.some(o=>String(o[0])===String(x.line)))x.line=''});
+const rec=S.rows.slice().reverse().map(r=>{const l=lb(r.line)||{pi:'',po:'',colour:'',style:''},ed=editing(r),c=cur(r),st=statusOf(r),d=r.draft||{acc:'',rej:'',remark:''};
+const di=(k,txt)=>`<input data-q="${k}" data-id="${r.id}" value="${esc(d[k])}"${txt?'':' inputmode="numeric"'}>`;
+const qc=r.type==='Return'?'<td colspan="4" class="sub">QC lage na</td>':ed?`<td class="sub">${today()}</td><td class="n">${di('acc')}</td><td class="n">${di('rej')}</td><td>${di('remark',1)}</td>`:`<td>${esc(c.date)}</td><td class="n">${fmt(c.acc)}</td><td class="n">${fmt(c.rej)}</td><td>${esc(c.remark)}</td>`;
+let act='';if(ed)act=`<button class="btn s" data-a="confirm" data-id="${r.id}">${r.qc.length?'Confirm revision':'Confirm'}</button>`+(r.qc.length?`<button class="btn o s" data-a="cancel" data-id="${r.id}">Cancel</button>`:'');
+else if(r.type==='Delivery'||r.type==='Replacement')act=`<button class="btn o s" data-a="revise" data-id="${r.id}">Revise QC</button>`;
+if(r.type!=='Return')act+=`<button class="btn o s" data-a="msg" data-id="${r.id}">Copy update</button>`;
+const h2=r.qc.length>1?` <span class="tag a" title="${esc(r.qc.map(x=>`rev ${x.rev} (${x.date}): acc ${x.acc}, rej ${x.rej}`).join('; '))}">rev ${r.qc.length}</span>`:'';
+return `<tr><td>${r.rec}</td><td>${r.date}</td><td>${esc(r.challan)}</td><td>${r.type}</td><td>${esc(l.pi)} · ${esc(l.po)}<small>${esc(l.style)} · ${esc(l.colour)}</small></td><td class="n">${fmt(r.qty)}</td><td>${esc(r.lot)}</td>${qc}<td><span class="tag${st==='Confirmed'||st==='Returned'?'':' w'}">${st}</span>${h2}</td><td><div class="act">${act}</div></td></tr>`}).join('');
+return `<h2>Yarn Receiving</h2><div class="sub">Form 2 · Delivery-te Yarn Controller receive kore, Delivery Ref + allocation row banay. QC-r por same row-e Accepted / Rejected, tarpor Confirm.</div>
+<div class="card"><div class="grid g5">
+${fld('Receive Date',inp('rd','date',rd.date,'type="date"'))}${fld('Supplier',sl('rd','sup',M.sup,rd.sup,1))}${fld('Challan No',inp('rd','challan',rd.challan))}${fld('Type',sl('rd','type',M.types,rd.type,1))}${fld('Delivery Ref','<span class="tag a">REC-'+String(S.seq.rec+1).padStart(3,'0')+' (auto)</span>')}</div></div>
+<div class="card sc"><table><tr><th>PI line (PI · PO · Style · Colour)</th><th class="n">Received Qty</th><th>Lot No</th><th>Trims card sent</th><th></th></tr>
+${rd.lines.map((x,i)=>`<tr><td>${sel(opts,x.line,`data-d="rd" data-k="line" data-i="${i}"`)}</td><td class="n">${inp('rd','qty',x.qty,'inputmode="numeric"',i)}</td><td>${inp('rd','lot',x.lot,'',i)}</td><td><input type="checkbox" data-d="rd" data-k="trims" data-i="${i}"${x.trims?' checked':''}></td><td><button class="btn o s" data-a="delr" data-i="${i}">Remove</button></td></tr>`).join('')}</table></div>
+<div class="sub">Ek delivery-te onek PO / Style / PI thakte pare: protita PI line-er jonno alada row, shob row-er Delivery Ref ek.</div>
+<div class="bar"><button class="btn o" data-a="addr">+ Add row</button><button class="btn" data-a="saverec">Save receiving</button></div>
+<h3>Receiving records</h3><div class="card sc"><table class="w"><tr><th>Ref</th><th>Date</th><th>Challan</th><th>Type</th><th>PI line</th><th class="n">Received</th><th>Lot</th><th>QC Date</th><th class="n">Accepted</th><th class="n">Rejected</th><th>QC Remark</th><th>Status</th><th></th></tr>${rec}</table></div>
+<div class="sub">Received Qty kokhono bodlay na. QC revise korle notun revision row jog hoy, ager rev history-te thake. Revise cholar somoy Ledger-e ager confirmed qty-i thake.</div>`}
+
+function viewLed(){
+const L=S.lines.filter(l=>(!fl.merch||l.merch===fl.merch)&&(!fl.buyer||l.buyer===fl.buyer)&&(!fl.style||l.style===fl.style));
+const tabs=`<div class="tabs">${[['led','Yarn Ledger'],['del','Pending Delivery ('+pendDel().length+')'],['qc','Pending QC ('+pendQC().length+')']].map(([k,t])=>`<button data-a="sub" data-v="${k}"${sub===k?' class="on"':''}>${t}</button>`).join('')}</div>`;
+const flt=`<div class="card"><div class="grid g3">${fld('Merchandiser',sl('fl','merch',[['','All']].concat(M.merch),fl.merch,1))}${fld('Buyer',sl('fl','buyer',[['','All']].concat(M.buyer),fl.buyer,1))}${fld('Style',sl('fl','style',[['','All']].concat([...new Set(S.lines.map(l=>l.style))]),fl.style,1))}</div></div>`;
+let body='';
+if(sub==='led'){const keys=[...new Set(L.map(l=>l.style+'|'+l.comp))];
+const T=(G,f)=>G.reduce((t,l)=>t+f(l),0);
+body=`<div class="card sc"><table class="w"><tr><th>Colour</th><th>PO</th><th>Supplier</th><th>PI</th><th class="n">PI Qty</th><th class="n">Req</th><th class="n">Received</th><th class="n">Rejected</th><th class="n">Returned</th><th class="n">Accepted</th><th class="n">Outstanding</th><th class="n">Balance</th></tr>`+keys.map(k=>{const G=L.filter(l=>l.style+'|'+l.comp===k);
+return `<tr class="grp"><td colspan="12">${esc(G[0].style)} · ${esc(G[0].comp)}</td></tr>`+G.map(l=>{const b=bal(l);return `<tr><td>${esc(l.colour)}</td><td>${esc(l.po)}</td><td>${esc(l.sup)}</td><td>${esc(l.pi)}</td><td class="n">${fmt(l.pq)}</td><td class="n">${fmt(l.rq)}</td><td class="n">${fmt(gross(l))}</td><td class="n">${fmt(rejd(l))}</td><td class="n">${fmt(rets(l))}</td><td class="n">${fmt(accd(l))}</td><td class="n">${fmt(outs(l))}</td><td class="n"><span class="tag${b<0?' w':''}">${b>0?'+':''}${fmt(b)}</span></td></tr>`}).join('')+`<tr class="tot"><td colspan="4">Total</td><td class="n">${fmt(T(G,l=>l.pq))}</td><td class="n">${fmt(T(G,l=>l.rq))}</td><td class="n">${fmt(T(G,gross))}</td><td class="n">${fmt(T(G,rejd))}</td><td class="n">${fmt(T(G,rets))}</td><td class="n">${fmt(T(G,accd))}</td><td class="n">${fmt(T(G,outs))}</td><td class="n">${fmt(T(G,bal))}</td></tr>`}).join('')+`</table></div><div class="bar"><button class="btn o" data-a="csv">Export CSV (Excel-e kholo)</button></div><div class="sub">Received = Delivery + Replacement + From Stock (PI Qty, Received, Accepted, Rejected, Outstanding alada). Accepted = shorboshesh QC-confirmed qty. Balance = Accepted − Returned − Req.</div>`}
+if(sub==='del'){body=`<div class="card sc"><table><tr><th>PI</th><th>Supplier</th><th>PO</th><th>Style</th><th>Colour</th><th class="n">PI Qty</th><th class="n">Received</th><th class="n">Outstanding</th><th>Expected</th><th class="n">Days since PI</th></tr>`+L.filter(l=>outs(l)>0).map(l=>`<tr><td>${esc(l.pi)}</td><td>${esc(l.sup)}</td><td>${esc(l.po)}</td><td>${esc(l.style)}</td><td>${esc(l.colour)}</td><td class="n">${fmt(l.pq)}</td><td class="n">${fmt(deliv(l))}</td><td class="n"><span class="tag w">${fmt(l.pq-deliv(l))}</span></td><td>${esc(l.exp)}</td><td class="n">${Math.max(0,Math.floor((Date.now()-new Date(l.pidate))/864e5))}</td></tr>`).join('')+`</table></div>`}
+if(sub==='qc'){body=`<div class="card sc"><table><tr><th>Ref</th><th>Date</th><th>Supplier</th><th>PI line</th><th class="n">Received</th><th>Lot</th><th>Status</th><th></th></tr>`+pendQC().map(r=>{const l=lb(r.line)||{};return `<tr><td>${r.rec}</td><td>${r.date}</td><td>${esc(r.sup)}</td><td>${esc(l.pi)} · ${esc(l.po)} · ${esc(l.colour)}</td><td class="n">${fmt(r.qty)}</td><td>${esc(r.lot)}</td><td><span class="tag w">${statusOf(r)}</span></td><td><button class="btn s" data-a="goqc">Enter QC</button></td></tr>`}).join('')+`</table></div>`}
+return `<h2>Yarn Ledger</h2><div class="sub">Buyer → Style → Composition → Colour. Purono per-merchandiser Excel-er jaygai.</div>${tabs}${flt}${body}`}
+
+function render(){
+document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===tab));
+$('#bq').textContent=pendQC().length||'';$('#bl').textContent=pendDel().length||'';
+$('#bq').style.display=pendQC().length?'':'none';$('#bl').style.display=pendDel().length?'':'none';
+$('#comps').innerHTML=M.comp.map(c=>`<option value="${esc(c)}">`).join('');
+$('#app').innerHTML=tab==='pi'?viewPI():tab==='rec'?viewRec():viewLed()}
+
+function savePI(){const L=pd.lines.filter(l=>l.style&&l.colour&&+l.pq>0),p=pd.pi.trim();
+if(!p||!L.length)return toast('PI No ar kompokkhe ekta line (Style, Colour, PI Qty) dorkar');
+if(L.some(l=>!l.po.trim()))return toast('Proti line-e PO No dorkar');
+if(S.lines.some(l=>l.pi===p))return toast('Ei PI No ager-i ache');
+L.forEach(l=>S.lines.push({id:S.seq.id++,pi:p,pidate:pd.date,merch:pd.merch,buyer:pd.buyer,sup:pd.sup,style:l.style.trim(),po:l.po,comp:l.comp,colour:l.colour.trim(),pq:+l.pq,rq:+l.rq||+l.pq,exp:l.exp}));
+save();pd.pi='';pd.lines=[blankL()];toast(p+' saved. Ekhon Yarn Receiving-e jan');render()}
+function saveRec(){const L=rd.lines.filter(x=>x.line&&+x.qty>0);if(!L.length)return toast('PI line select kore Received Qty din');
+if(new Set(L.map(x=>String(x.line))).size<L.length)return toast('Ek delivery-te ek-i PI line duibar deya jabe na. Ek row-te qty din');
+const t=rd.type;
+if(t==='Delivery'&&L.some(x=>+x.qty>outs(lb(+x.line)))&&!confirm('Kichu line-e Received Qty, PI Outstanding-er cheye beshi. Tobuo save korben?'))return;
+const ref='REC-'+String(++S.seq.rec).padStart(3,'0');
+L.forEach(x=>S.rows.push({id:S.seq.id++,rec:ref,date:rd.date,sup:rd.sup,challan:rd.challan,type:t,line:+x.line,qty:+x.qty,lot:x.lot,trims:!!x.trims,qc:t==='From Stock'?[{rev:1,date:rd.date,acc:+x.qty,rej:0,remark:'From stock'}]:[],draft:null}));
+save();rd.lines=[blankR()];rd.challan='';toast(ref+' saved'+(t==='Delivery'||t==='Replacement'?'. QC Pending list-e gelo':''));render()}
+function confirmQC(id){const r=S.rows.find(x=>x.id==id),d=r.draft||{},a=(d.acc===''||d.acc===undefined)?NaN:+d.acc,j=+d.rej||0;
+if(isNaN(a)||a<0||j<0||a+j>r.qty)return toast('Accepted dite hobe, ar Accepted + Rejected, Received Qty-r beshi hobe na');
+r.qc.push({rev:r.qc.length+1,date:today(),acc:a,rej:j,remark:d.remark||''});r.draft=null;save();toast('Confirmed (rev '+r.qc.length+'). Ledger update hoyeche');render()}
+function revise(id){const r=S.rows.find(x=>x.id==id),c=cur(r);r.draft={acc:c.acc,rej:c.rej,remark:c.remark};save();render()}
+function cancelRev(id){const r=S.rows.find(x=>x.id==id);r.draft=null;save();render()}
+function copyMsg(id){const r=S.rows.find(x=>x.id==id),l=lb(r.line)||{},c=cur(r);
+const m=`Hi ${l.merch||''}, ${l.pi} · ${l.po} · ${l.style} · ${l.colour}: ${fmt(r.qty)} KG received on ${r.date} (${r.rec}${r.lot?', '+r.lot:''}). `+(c?`QC: accepted ${fmt(c.acc)}, rejected ${fmt(c.rej)}${c.remark?' ('+c.remark+')':''}. `:'QC pending. ')+`PI outstanding: ${fmt(outs(l))} KG.`;
+const ta=document.createElement('textarea');ta.value=m;document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}ta.remove();toast(ok?'Merchandiser update copy hoyeche':m)}
+function csv(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"',h=['Style','Composition','Colour','PO','Supplier','PI','PI Qty','Req','Received','Rejected','Returned','Accepted','Outstanding','Balance'];
+const rows=S.lines.map(l=>[l.style,l.comp,l.colour,l.po,l.sup,l.pi,l.pq,l.rq,gross(l),rejd(l),rets(l),accd(l),outs(l),bal(l)]);
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+[h].concat(rows).map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));a.download='yarn-ledger.csv';a.click()}
+
+document.addEventListener('input',e=>{const t=e.target;
+if(t.dataset.q){const r=S.rows.find(r=>r.id==t.dataset.id);r.draft=r.draft||{acc:'',rej:'',remark:''};r.draft[t.dataset.q]=t.value;save();return}
+const d=t.dataset.d;if(!d)return;const o=D[d],v=t.type==='checkbox'?t.checked:t.value;
+if(t.dataset.i!==undefined)o.lines[t.dataset.i][t.dataset.k]=v;else o[t.dataset.k]=v});
+document.addEventListener('change',e=>{if(e.target.dataset.r)render()});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,i=b.dataset.i;
+if(a==='tab'){tab=b.dataset.v;render()}else if(a==='sub'){sub=b.dataset.v;render()}
+else if(a==='addl'){pd.lines.push(blankL());render()}else if(a==='dell'){pd.lines.splice(i,1);if(!pd.lines.length)pd.lines=[blankL()];render()}
+else if(a==='addr'){rd.lines.push(blankR());render()}else if(a==='delr'){rd.lines.splice(i,1);if(!rd.lines.length)rd.lines=[blankR()];render()}
+else if(a==='savepi')savePI();else if(a==='saverec')saveRec();else if(a==='confirm')confirmQC(b.dataset.id);else if(a==='revise')revise(b.dataset.id);else if(a==='cancel')cancelRev(b.dataset.id);else if(a==='msg')copyMsg(b.dataset.id);
+else if(a==='goqc'){tab='rec';render();window.scrollTo(0,document.body.scrollHeight)}else if(a==='csv')csv();
+else if(a==='reset'){S=seed();save();pd.lines=[blankL()];rd.lines=[blankR()];toast('Demo data reset');render()}});
+render();
+</script>
+</body>
+</html>

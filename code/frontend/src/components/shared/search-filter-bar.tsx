@@ -3,7 +3,11 @@ import { Search } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 type SearchFilterBarProps = {
-  filters: string[]
+  /**
+   * What the row switches between. Left out, the bar is a search box alone —
+   * a screen that shows one list has nothing to switch to.
+   */
+  filters?: string[]
   activeFilter?: string
   onFilterChange?: (filter: string) => void
   searchPlaceholder?: string
@@ -13,7 +17,7 @@ type SearchFilterBarProps = {
 }
 
 export function SearchFilterBar({
-  filters,
+  filters = [],
   activeFilter,
   onFilterChange,
   searchPlaceholder = "Search",
@@ -34,17 +38,19 @@ export function SearchFilterBar({
             className="w-full rounded-2xl border-2 border-border/90 bg-card py-2.5 pr-4 pl-10 text-sm outline-none shadow-sm transition focus:border-primary/50"
           />
         </div>
-        <select
-          value={activeFilter}
-          onChange={(event) => onFilterChange?.(event.target.value)}
-          className="w-full rounded-2xl border-2 border-border/90 bg-card px-4 py-2.5 text-sm text-foreground outline-none shadow-sm transition focus:border-primary/50 md:w-56"
-        >
-          {filters.map((filter) => (
-            <option key={filter} value={filter}>
-              {filter}
-            </option>
-          ))}
-        </select>
+        {filters.length > 0 ? (
+          <select
+            value={activeFilter}
+            onChange={(event) => onFilterChange?.(event.target.value)}
+            className="w-full rounded-2xl border-2 border-border/90 bg-card px-4 py-2.5 text-sm text-foreground outline-none shadow-sm transition focus:border-primary/50 md:w-56"
+          >
+            {filters.map((filter) => (
+              <option key={filter} value={filter}>
+                {filter}
+              </option>
+            ))}
+          </select>
+        ) : null}
       </div>
     )
   }

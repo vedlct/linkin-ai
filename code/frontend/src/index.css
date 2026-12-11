@@ -129,4 +129,21 @@
   html {
     @apply font-sans;
   }
+
+  /* Tailwind 4 leaves buttons with the arrow. Anything that is pressed shows
+     the hand, and one that cannot be pressed says so. */
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary,
+  select:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="file"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
 }

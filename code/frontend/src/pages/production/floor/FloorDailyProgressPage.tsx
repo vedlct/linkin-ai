@@ -318,7 +318,7 @@ export function FloorDailyProgressPage({ stage }: { stage: ProductionStage }) {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by order, date or shift"
+          searchPlaceholder="Search by PO, date or shift"
           emptyMessage="No sheet matches that."
         />
       )}

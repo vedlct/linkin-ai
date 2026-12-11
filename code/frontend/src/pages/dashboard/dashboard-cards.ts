@@ -80,6 +80,29 @@ const sourcing: DashboardCard[] = [
   { key: "active_orders", label: "Open orders" },
 ]
 
+// The floors are judged on what is moving through them and what is late; the
+// stock line is the one that stops a floor, so it is on all three.
+const production: DashboardCard[] = [
+  { key: "active_orders", label: "Open orders" },
+  { key: "overdue_orders", label: "Past their date", kind: "alarm" },
+  { key: "low_stock_items", label: "Below reorder level", kind: "backlog" },
+  { key: "total_confirmed_qty", label: "Confirmed", kind: "quantity" },
+]
+
+const sample: DashboardCard[] = [
+  { key: "samples_with_buyer", label: "Samples with the buyer", kind: "backlog" },
+  { key: "orders_awaiting_review", label: "Buyer sheets to read", kind: "backlog" },
+  { key: "active_orders", label: "Open orders" },
+]
+
+// A planner's question is whether the machines can take what has been promised.
+const planning: DashboardCard[] = [
+  { key: "capacity_months_overbooked", label: "Months overbooked", kind: "alarm" },
+  { key: "active_orders", label: "Open orders" },
+  { key: "total_confirmed_qty", label: "Confirmed", kind: "quantity" },
+  { key: "overdue_orders", label: "Past their date", kind: "alarm" },
+]
+
 /** Management and the administrator see the lot. */
 const everything: DashboardCard[] = [
   { key: "active_orders", label: "Open orders" },
@@ -107,6 +130,12 @@ const byRole: Record<UserRole, DashboardCard[]> = {
   commercial_user: commercial,
   qc_user: quality,
   sourcing_user: sourcing,
+  production_user: production,
+  knitting_user: production,
+  linking_user: production,
+  finishing_user: production,
+  sample_user: sample,
+  planning_user: planning,
 }
 
 export function cardsForRole(role: UserRole): DashboardCard[] {

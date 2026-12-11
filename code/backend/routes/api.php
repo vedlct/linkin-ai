@@ -5,12 +5,14 @@ use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CapacityController;
 use App\Http\Controllers\ConsumptionController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DepartmentProgressController;
 use App\Http\Controllers\DesignRequestController;
 use App\Http\Controllers\ExportController;
 use App\Http\Controllers\GoodsReceiptController;
 use App\Http\Controllers\LetterOfCreditController;
 use App\Http\Controllers\ManagementReportController;
 use App\Http\Controllers\MasterDataController;
+use App\Http\Controllers\MasterScheduleController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PiApprovalController;
 use App\Http\Controllers\PoIngestionController;
@@ -30,6 +32,7 @@ use App\Http\Controllers\SupplierPaymentController;
 use App\Http\Controllers\SupplierPiController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\YarnController;
+use App\Http\Controllers\YarnFlowController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -45,6 +48,20 @@ use Illuminate\Support\Facades\Route;
 | rather than altering this one.
 |
 */
+
+/*
+ * Every identifier in a path is a number.
+ *
+ * Without this, a mistyped or stale link — /orders/anything — reaches the
+ * controller, which is typed to take an int, and the request dies as a 500
+ * Server Error. The same URL with a number that does not exist answers 404, as
+ * it should. Saying up front what an id looks like lets a path that cannot be
+ * one fall through to "not found" instead of to a fault, and keeps the log
+ * clear for faults that are real.
+ */
+foreach (['id', 'poId', 'lineId', 'poItemId', 'attachmentId', 'styleId', 'stockItemId', 'fileId', 'fieldId'] as $identifier) {
+    Route::pattern($identifier, '[0-9]+');
+}
 
 Route::prefix('v1')->group(function () {
 
@@ -71,8 +88,38 @@ Route::prefix('v1')->group(function () {
         // holds the module the number came from.
         Route::get('dashboard', [DashboardController::class, 'index']);
 
+        // ------------------------------------------- moving an order on
+        //
+        // Outside the merchandise module on purpose. The workflow names which
+        // department makes each move — Design completes the consumption, Yarn
+        // and Store mark their materials ready — and a design user who cannot
+        // reach the move cannot make it, which left merchandising making every
+        // department's moves for them. The controller checks the step belongs
+        // to the caller; the database checks the move is legal.
+        //
+        // Declared before orders/{id}, or "waiting-for-me" is read as an id.
+        Route::get('orders/waiting-for-me', [PurchaseOrderController::class, 'waitingForMe']);
+        Route::post('orders/{id}/advance', [PurchaseOrderController::class, 'advance']);
+        // Several orders onto the GM's master schedule at once, from the PO list.
+        Route::post('orders/send-to-schedule', [PurchaseOrderController::class, 'sendToSchedule']);
+        // Straight to any department; merchandising's, checked in the controller.
+        Route::post('orders/{id}/send-to', [PurchaseOrderController::class, 'sendTo']);
+
+        // Each department's block of the PO list, kept from its own page. The
+        // controller checks the department; Admin and the GM may keep any.
+        Route::get('departments/{block}/orders', [DepartmentProgressController::class, 'board']);
+        Route::patch('orders/{id}/progress/{block}', [DepartmentProgressController::class, 'update']);
+
         // --------------------------------------------------- merchandise
         Route::middleware('module:merchandise')->group(function () {
+            // My PO: the master schedule cut down to one merchandiser's orders.
+            Route::get('my-orders/schedule', [MasterScheduleController::class, 'mine']);
+            // What they typed on it and have not sent, and sending rows of it
+            // to the GM for approval.
+            Route::put('my-orders/drafts', [MasterScheduleController::class, 'saveDrafts']);
+            Route::put('my-orders/new-rows', [MasterScheduleController::class, 'saveNewRows']);
+            Route::get('my-orders/pending', [MasterScheduleController::class, 'pendingDrafts']);
+            Route::post('my-orders/send', [MasterScheduleController::class, 'sendDrafts']);
             Route::get('orders', [PurchaseOrderController::class, 'index']);
             // Declared before orders/{id}, or "summary" is read as an id.
             Route::get('orders/summary', [PurchaseOrderController::class, 'summary']);
@@ -82,7 +129,6 @@ Route::prefix('v1')->group(function () {
                 Route::post('orders', [PurchaseOrderController::class, 'store']);
                 Route::put('orders/{id}', [PurchaseOrderController::class, 'update']);
                 Route::delete('orders/{id}', [PurchaseOrderController::class, 'destroy']);
-                Route::post('orders/{id}/advance', [PurchaseOrderController::class, 'advance']);
                 Route::post('orders/{id}/confirm', [PurchaseOrderController::class, 'confirm']);
             });
         });
@@ -104,16 +150,20 @@ Route::prefix('v1')->group(function () {
                 Route::post('consumptions/{id}/approve', [ConsumptionController::class, 'approve']);
             });
 
-            // Declared before design-requests/{id}.
-            Route::get('design-requests/summary', [DesignRequestController::class, 'summary']);
-            Route::get('design-requests', [DesignRequestController::class, 'index']);
-            Route::get('design-requests/{id}', [DesignRequestController::class, 'show']);
-
             // Design fills the sheet in and hands it over.
             Route::middleware('module:design,write')->group(function () {
                 Route::put('design-requests/{id}/lines', [DesignRequestController::class, 'replaceLines']);
                 Route::post('design-requests/{id}/submit', [DesignRequestController::class, 'submit']);
             });
+        });
+
+        // The sheets are read by both sides of them: Design, who answers, and
+        // merchandising, who asked and decides.
+        Route::middleware('module:design|merchandise')->group(function () {
+            // Declared before design-requests/{id}.
+            Route::get('design-requests/summary', [DesignRequestController::class, 'summary']);
+            Route::get('design-requests', [DesignRequestController::class, 'index']);
+            Route::get('design-requests/{id}', [DesignRequestController::class, 'show']);
         });
 
         // Asking for a sheet and deciding on one belong to merchandising: it is
@@ -331,6 +381,7 @@ Route::prefix('v1')->group(function () {
             Route::get('reports/monthly-confirmed-qty', [ManagementReportController::class, 'monthlyConfirmedQty']);
             Route::get('reports/booking-vs-confirmed', [ManagementReportController::class, 'bookingVsConfirmed']);
             Route::get('reports/production-summary', [ManagementReportController::class, 'productionSummary']);
+            Route::get('reports/production-dashboard', [ManagementReportController::class, 'productionDashboard']);
         });
 
         // ------------------------------------- the ledger and the hand-overs
@@ -443,6 +494,9 @@ Route::prefix('v1')->group(function () {
         Route::get('notifications/unread-count', [NotificationController::class, 'unreadCount']);
         Route::post('notifications/read-all', [NotificationController::class, 'markAllRead']);
         Route::post('notifications/{id}/read', [NotificationController::class, 'markRead']);
+        // Off this person's bell; the alert stays in the record and on everyone else's.
+        Route::post('notifications/clear-all', [NotificationController::class, 'clearAll']);
+        Route::post('notifications/{id}/clear', [NotificationController::class, 'clear']);
 
         // Knowing why your inbox looks the way it does is not a privilege.
         // Changing it is.
@@ -542,6 +596,14 @@ Route::prefix('v1')->group(function () {
             Route::get('yarn/issues', [YarnController::class, 'issues']);
             Route::get('yarn/supplier-performance', [YarnController::class, 'supplierPerformance']);
 
+            // The yarn workflow — the controller's part: stages 5, 6 and 8.
+            Route::get('yarn/flow/pis', [YarnFlowController::class, 'pis']);
+            Route::get('yarn/flow/pis/{id}/file', [YarnFlowController::class, 'piFile'])->whereNumber('id');
+            Route::get('yarn/flow/lines', [YarnFlowController::class, 'lines']);
+            Route::get('yarn/flow/deliveries', [YarnFlowController::class, 'deliveries']);
+            Route::get('yarn/flow/next-ref', [YarnFlowController::class, 'nextRef']);
+
+
             Route::middleware('module:yarn,write')->group(function () {
                 Route::post('yarn/requests', [YarnController::class, 'storeRequest']);
                 Route::patch('yarn/requests/{id}/availability', [YarnController::class, 'recordAvailability']);
@@ -559,6 +621,11 @@ Route::prefix('v1')->group(function () {
 
                 Route::post('yarn/test-reports', [YarnController::class, 'storeTestReport']);
                 Route::post('yarn/issues', [YarnController::class, 'storeIssue']);
+
+                Route::post('yarn/flow/pis/{id}/record', [YarnFlowController::class, 'record']);
+                Route::post('yarn/flow/deliveries', [YarnFlowController::class, 'receive']);
+                Route::post('yarn/flow/deliveries/{id}/confirm', [YarnFlowController::class, 'confirm']);
+
             });
         });
 
@@ -606,8 +673,11 @@ Route::prefix('v1')->group(function () {
             Route::get('inspections/reference', [QualityController::class, 'reference']);
             Route::get('inspections', [QualityController::class, 'index']);
             Route::get('inspections/{id}', [QualityController::class, 'show']);
+            // The yarn workflow — QC's part: stage 7.
+            Route::get('quality/yarn/deliveries', [YarnFlowController::class, 'deliveries']);
 
             Route::middleware('module:quality,write')->group(function () {
+                Route::post('quality/yarn/deliveries/{id}/qc', [YarnFlowController::class, 'qcReport']);
                 Route::post('inspections', [QualityController::class, 'store']);
                 Route::put('inspections/{id}/defects', [QualityController::class, 'recordDefects']);
                 // Takes no body: the verdict is the database's.
@@ -634,6 +704,18 @@ Route::prefix('v1')->group(function () {
             Route::get('production/progress', [ProductionController::class, 'progress']);
             Route::get('production/requisitions', [ProductionController::class, 'requisitions']);
             Route::get('production/issues', [ProductionController::class, 'issues']);
+
+            // The production flowchart (IE-PF-SWT-001): Phase 01 to 08B.
+            Route::get('production/flow', [\App\Http\Controllers\ProductionFlowController::class, 'overview']);
+            Route::get('production/flow/search', [\App\Http\Controllers\ProductionFlowController::class, 'search']);
+            Route::get('production/flow/daily-report', [\App\Http\Controllers\ProductionFlowController::class, 'dailyReport']);
+            Route::get('production/flow/orders/{poId}', [\App\Http\Controllers\ProductionFlowController::class, 'order'])->whereNumber('poId');
+            Route::get('production/ie/setup', [\App\Http\Controllers\KnittingIeController::class, 'setup']);
+            Route::get('production/ie/day', [\App\Http\Controllers\KnittingIeController::class, 'day']);
+            Route::get('production/ie/month', [\App\Http\Controllers\KnittingIeController::class, 'month']);
+            Route::get('production/ie/smv', [\App\Http\Controllers\KnittingIeController::class, 'smv']);
+            Route::get('production/ie/goals', [\App\Http\Controllers\KnittingIeController::class, 'goals']);
+            Route::get('production/flow/sections/{section}', [\App\Http\Controllers\ProductionFlowController::class, 'board'])->where('section', '[a-z]+');
         });
 
         Route::middleware('module:production,write')->group(function () {
@@ -642,6 +724,18 @@ Route::prefix('v1')->group(function () {
             Route::post('production/progress', [ProductionController::class, 'recordProgress']);
             Route::patch('production/progress/{id}', [ProductionController::class, 'updateProgress']);
             Route::post('production/requisitions', [ProductionController::class, 'createRequisition']);
+
+            Route::post('production/flow/orders/{poId}/entries', [\App\Http\Controllers\ProductionFlowController::class, 'record'])->whereNumber('poId');
+            Route::put('production/ie/setup', [\App\Http\Controllers\KnittingIeController::class, 'saveSetup']);
+            Route::put('production/ie/day', [\App\Http\Controllers\KnittingIeController::class, 'saveDay']);
+            Route::put('production/ie/smv', [\App\Http\Controllers\KnittingIeController::class, 'saveSmv']);
+            Route::put('production/ie/goals', [\App\Http\Controllers\KnittingIeController::class, 'saveGoal']);
+            Route::put('production/flow/daily-report/extras', [\App\Http\Controllers\ProductionFlowController::class, 'saveReportExtras']);
+            Route::post('production/flow/orders/{poId}/entries/batch', [\App\Http\Controllers\ProductionFlowController::class, 'recordMany'])->whereNumber('poId');
+            Route::delete('production/flow/entries/{id}', [\App\Http\Controllers\ProductionFlowController::class, 'deleteEntry'])->whereNumber('id');
+            Route::post('production/flow/orders/{poId}/setups', [\App\Http\Controllers\ProductionFlowController::class, 'setSetup'])->whereNumber('poId');
+            Route::post('production/flow/orders/{poId}/setups/undo', [\App\Http\Controllers\ProductionFlowController::class, 'undoSetup'])->whereNumber('poId');
+            Route::put('production/flow/orders/{poId}/route', [\App\Http\Controllers\ProductionFlowController::class, 'updateRoute'])->whereNumber('poId');
         });
 
         // ------------------------------------------- reading buyer documents
@@ -651,6 +745,20 @@ Route::prefix('v1')->group(function () {
         // It belongs to merchandising because that is who answers for the order
         // that comes out of it.
         Route::middleware('module:merchandise')->group(function () {
+            // The yarn workflow — the merchandiser's part: stages 3 to 5, and
+            // what has become of the yarn since.
+            Route::get('merchandise/yarn/orders', [YarnFlowController::class, 'orders']);
+            Route::get('merchandise/yarn/requirement/{poId}', [YarnFlowController::class, 'requirement']);
+            Route::get('merchandise/yarn/dyeing-orders', [YarnFlowController::class, 'dyeingOrders']);
+            Route::get('merchandise/yarn/pis', [YarnFlowController::class, 'pis']);
+            Route::get('merchandise/yarn/pis/{id}/file', [YarnFlowController::class, 'piFile'])->whereNumber('id');
+            Route::get('merchandise/yarn/lines', [YarnFlowController::class, 'lines']);
+            Route::get('merchandise/yarn/deliveries', [YarnFlowController::class, 'deliveries']);
+            Route::middleware('module:merchandise,write')->group(function () {
+                Route::post('merchandise/yarn/dyeing-orders', [YarnFlowController::class, 'placeDyeingOrder']);
+                Route::post('merchandise/yarn/pis', [YarnFlowController::class, 'handOver']);
+            });
+
             // The form itself, which is data rather than a screen.
             Route::get('po-documents/form', [PoIngestionController::class, 'form']);
             Route::get('po-documents', [PoIngestionController::class, 'queue']);
@@ -685,6 +793,50 @@ Route::prefix('v1')->group(function () {
         });
         // ------------------------------------------------- administration
         //
+        // The master schedule: the GM's workbook, which the factory runs on.
+        // Every role reads it — as the spreadsheet, and as tables — and the
+        // GM and the administrator keep it. Who reads and who writes is set on
+        // Roles & Permissions, like any other module.
+        Route::middleware('module:schedule')->group(function () {
+            // The client's own planning workbook, served as the workbook: the
+            // tabs along the bottom, the columns in their order, and the colour
+            // key each month sheet prints above its rows.
+            Route::get('master-schedule/tabs', [MasterScheduleController::class, 'tabs']);
+            Route::get('master-schedule/month/{month}', [MasterScheduleController::class, 'month']);
+            // The three worked sheets, served as grids rather than as lists.
+            Route::get('master-schedule/sheet/{key}', [MasterScheduleController::class, 'sheet']);
+            // The schedule as a spreadsheet: the workbook as it was last saved,
+            // and the orders its rows are tied to, read fresh.
+            Route::get('master-schedule/workbook', [MasterScheduleController::class, 'workbook']);
+            Route::get('master-schedule/pictures/{hash}', [MasterScheduleController::class, 'picture']);
+            // Changes made on the order form by somebody who does not keep the
+            // schedule, waiting on the sheet for the GM.
+            Route::get('master-schedule/changes', [MasterScheduleController::class, 'changes']);
+            // A row's colour, painted by management or a merchandiser, who read
+            // the sheet without keeping it. Who may use which colour is checked there.
+            Route::patch('master-schedule/rows/{poId}/colour', [MasterScheduleController::class, 'colourRow']);
+
+            Route::middleware('module:schedule,write')->group(function () {
+                // The GM approves a waiting change, corrected or as asked, or
+                // turns it down.
+                Route::post('master-schedule/changes/{id}/approve', [MasterScheduleController::class, 'approveChange']);
+                Route::post('master-schedule/changes/{id}/reject', [MasterScheduleController::class, 'rejectChange']);
+                // A cell changed on the schedule is a change to the order, and
+                // is written to the order rather than to a copy of it.
+                Route::patch('master-schedule/rows/{poId}', [MasterScheduleController::class, 'updateRow']);
+                // A row put on the sheet is an order raised, and a row taken
+                // off it is an order withdrawn.
+                Route::post('master-schedule/month/{month}/rows', [MasterScheduleController::class, 'insertRow']);
+                Route::delete('master-schedule/rows/{poId}', [MasterScheduleController::class, 'deleteRow']);
+                // The spreadsheet saves itself whole, writes a paste of many
+                // rows in one go, and keeps the rows in the order they stand in.
+                Route::put('master-schedule/workbook', [MasterScheduleController::class, 'saveWorkbook']);
+                Route::put('master-schedule/pictures/{hash}', [MasterScheduleController::class, 'keepPicture']);
+                Route::patch('master-schedule/rows', [MasterScheduleController::class, 'updateRows']);
+                Route::put('master-schedule/month/{month}/order', [MasterScheduleController::class, 'reorder']);
+            });
+        });
+
         // Gated on its own module rather than on a role code checked by name,
         // which is the thing roles exist to stop. The administrator role is the
         // only one the module is granted to, and the database refuses to let
@@ -693,6 +845,7 @@ Route::prefix('v1')->group(function () {
             Route::get('users', [UserController::class, 'index']);
             Route::get('users/{id}', [UserController::class, 'show']);
             Route::get('roles', [RoleController::class, 'index']);
+
 
             Route::middleware('module:admin,write')->group(function () {
                 Route::post('users', [UserController::class, 'store']);

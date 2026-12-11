@@ -100,7 +100,7 @@ class ScreenPermissionTest extends TestCase
             ->assertOk()->json('data.screens');
 
         $this->assertNotContains('/admin/users', $screens);
-        $this->assertNotContains('/yarn/po-list', $screens);
+        $this->assertNotContains('/yarn/pis', $screens);
     }
 
     public function test_the_administrator_cannot_be_kept_off_administration(): void
@@ -145,7 +145,11 @@ class ScreenPermissionTest extends TestCase
             '/production/knitting/planning',
             '/production/knitting/requisition',
             '/production/knitting/issuance',
-            '/production/knitting/daily',
+            // The daily sheet is the flowchart now: one board per section.
+            '/production/flow',
+            '/production/daily-report',
+            '/production/flow/knitting',
+            '/production/flow/shipment',
             '/production/linking',
             '/production/linking/requisition',
             '/production/linking/issuance',

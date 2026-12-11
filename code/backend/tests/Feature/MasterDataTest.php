@@ -366,7 +366,7 @@ class MasterDataTest extends TestCase
             'buyer_name' => 'Not theirs to add '.$this->unique(),
         ], $this->as($yarnToken));
 
-        $this->assertSame('module_forbidden', $response->json('error.code'));
+        $this->assertSame('read_only', $response->json('error.code'));
     }
 
     public function test_a_design_user_does_not_maintain_the_supplier_list(): void

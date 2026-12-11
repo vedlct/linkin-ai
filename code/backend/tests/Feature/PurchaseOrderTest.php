@@ -35,6 +35,26 @@ class PurchaseOrderTest extends TestCase
         );
     }
 
+    public function test_byr_name_settles_the_buyer_and_the_style_number_makes_the_style(): void
+    {
+        $name = \Illuminate\Support\Facades\DB::table('buyers')->where('buyer_id', $this->buyerId)->value('buyer_name');
+        $number = 'BYR-'.$this->unique();
+
+        $response = $this->postJson('/api/v1/orders', [
+            'schedule_buyer_label' => strtoupper($name).'- SOMEONE',
+            'order_qty' => 500,
+            'extras' => ['style_no' => $number],
+        ], $this->as($this->token))->assertCreated();
+
+        $this->assertSame($this->buyerId, (int) $response->json('data.buyer_id'), 'The order form no longer asks for the buyer: BYR NAME names it.');
+        $this->assertSame($number, \Illuminate\Support\Facades\DB::table('styles')->where('style_id', $response->json('data.style_id'))->value('style_no'),
+            'A style number never ordered before becomes a style, or the sheet STY column would be blank.');
+
+        $this->postJson('/api/v1/orders', ['schedule_buyer_label' => 'NOBODY WE KNOW- X', 'order_qty' => 10], $this->as($this->token))
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'unknown_buyer');
+    }
+
     public function test_an_order_starts_in_the_first_status_of_the_first_stage(): void
     {
         $order = $this->createOrder();
@@ -128,7 +148,13 @@ class PurchaseOrderTest extends TestCase
             'delivery_date' => now()->addMonths(3)->toDateString(),
         ], $this->as($this->token));
 
-        $response->assertOk()->assertJsonPath('data.remarks', 'Buyer moved the delivery date.');
+        // Not sent to the master schedule yet, so nothing waits for the GM:
+        // the merchandiser's own order, changed as they like.
+        $response->assertOk()
+            ->assertJsonPath('data.delivery_date', now()->addMonths(3)->toDateString())
+            ->assertJsonPath('data.remarks', 'Buyer moved the delivery date.')
+            ->assertJsonPath('data.schedule_state', 'not_sent');
+        $this->assertSame([], $response->json('data.held_for_approval') ?? []);
     }
 
     public function test_an_order_that_has_started_work_cannot_be_withdrawn(): void
@@ -190,7 +216,7 @@ class PurchaseOrderTest extends TestCase
                 'buyer_id' => $this->buyerId,
                 'order_qty' => 10,
             ], $this->as($management)),
-            'module_forbidden',
+            'read_only',
             'Management reads; it does not raise orders.'
         );
     }
@@ -358,6 +384,34 @@ class PurchaseOrderTest extends TestCase
     /**
      * @return array<string, mixed>
      */
+    public function test_ticked_orders_go_onto_the_master_schedule_and_wait_for_the_gm(): void
+    {
+        $order = $this->createOrder(['delivery_date' => now()->addMonths(3)->toDateString()]);
+        // A merchandiser's new order stays on their list, off the GM's sheet, until sent.
+        $this->assertSame('not_sent', $order['schedule_state']);
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('schedule_change_requests')->where('po_id', $order['po_id'])->count());
+        \Illuminate\Support\Facades\DB::table('purchase_orders')->where('po_id', $order['po_id'])->update(['schedule_month' => null]);
+        $told = fn () => \Illuminate\Support\Facades\DB::table('notifications')->where('entity_id', $order['po_id'])->where('category', 'schedule')->count();
+
+        $sent = $this->postJson('/api/v1/orders/send-to-schedule', ['po_ids' => [$order['po_id']]], $this->as($this->token))->assertOk();
+
+        $this->assertCount(1, $sent->json('data.placed'));
+        $this->assertTrue($sent->json('data.approval'), 'An order a merchandiser sends waits for the GM.');
+        $row = \Illuminate\Support\Facades\DB::table('purchase_orders')->where('po_id', $order['po_id'])->first();
+        $this->assertSame(0, (int) $row->schedule_hidden);
+        $this->assertSame(now()->addMonths(3)->startOfMonth()->toDateString(), substr((string) $row->schedule_month, 0, 10), 'Its month is the one it is delivered in.');
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('schedule_change_requests')->where('po_id', $order['po_id'])->where('kind', 'new_row')->where('status', 'pending')->count());
+
+        $this->assertGreaterThan(0, $told(), 'The GM and the administrator are told.');
+        $first = $told();
+        $this->assertSame('waiting', $this->getJson("/api/v1/orders/{$order['po_id']}", $this->as($this->token))->json('data.schedule_state'));
+
+        $again = $this->postJson('/api/v1/orders/send-to-schedule', ['po_ids' => [$order['po_id']]], $this->as($this->token))->assertOk();
+        $this->assertSame(1, $again->json('data.reminded'), 'Sent again while waiting, the approvers are reminded.');
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('schedule_change_requests')->where('po_id', $order['po_id'])->where('kind', 'new_row')->where('status', 'pending')->count(), 'Not asked for twice.');
+        $this->assertGreaterThan($first, $told());
+    }
+
     private function createOrder(array $overrides = []): array
     {
         return $this->postJson('/api/v1/orders', array_merge([

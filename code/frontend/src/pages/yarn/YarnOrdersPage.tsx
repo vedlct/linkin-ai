@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router"
 import { toast } from "sonner"
 
 import { DataTable } from "@/components/shared/data-table"
+import { DepartmentOrderBoard } from "@/components/shared/department-progress"
 import { EmptyState } from "@/components/shared/empty-state"
 import { LoadingState } from "@/components/shared/loading-state"
 import { MetricCard } from "@/components/shared/metric-card"
@@ -142,7 +143,9 @@ export function YarnOrdersPage() {
         options: [
           { label: dash, value: "" },
           ...(buyerOrders.data ?? []).map((order) => ({
-            label: [order.poNumber, order.style].filter(Boolean).join(" · "),
+            label: [order.poNumber, order.styleNo && order.styleNo !== order.poNumber ? order.styleNo : null, order.style, order.buyer]
+              .filter(Boolean)
+              .join(" · "),
             value: order.id,
           })),
         ],
@@ -330,6 +333,8 @@ export function YarnOrdersPage() {
         }
       />
 
+      <DepartmentOrderBoard block="yarn" />
+
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="Running" value={String(totals.live)} icon={Package} />
         <MetricCard
@@ -355,7 +360,7 @@ export function YarnOrdersPage() {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by order number, yarn or supplier"
+          searchPlaceholder="Search by PO, order number, yarn or supplier"
         />
       )}
 

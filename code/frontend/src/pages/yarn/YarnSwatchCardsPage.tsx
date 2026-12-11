@@ -268,7 +268,7 @@ export function YarnSwatchCardsPage() {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by card, order, lot or colour"
+          searchPlaceholder="Search by PO, card, lot or colour"
         />
       )}
 

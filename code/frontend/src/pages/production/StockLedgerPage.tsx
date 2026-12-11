@@ -272,7 +272,7 @@ export function StockLedgerPage() {
         filters={["Everything", "In", "Out", "Adjustments"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by lot, item code or name"
+        searchPlaceholder="Search by PO, lot, item code or name"
         searchValue={search}
         onSearchChange={setSearch}
         compact

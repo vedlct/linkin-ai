@@ -349,7 +349,7 @@ export function InspectionRegisterPage() {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by inspection or order"
+          searchPlaceholder="Search by PO or inspection"
           emptyMessage="No inspection matches that."
         />
       )}

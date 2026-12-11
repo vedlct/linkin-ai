@@ -47,4 +47,9 @@ class ProductionProgress extends BaseModel
     {
         return $this->belongsTo(ProductionPlan::class, 'plan_id', 'plan_id');
     }
+
+    public function order()
+    {
+        return $this->belongsTo(PurchaseOrder::class, 'po_id', 'po_id');
+    }
 }

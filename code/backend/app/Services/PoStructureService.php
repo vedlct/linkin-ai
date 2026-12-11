@@ -107,7 +107,7 @@ class PoStructureService
                 ])->values(),
 
             'packing' => PoPacking::query()
-                ->with(['colour:colour_id,colour_name', 'size:size_id,size_code'])
+                ->with(['colour:colour_id,colour_name', 'size:size_id,size_label'])
                 ->where('po_id', $order->getKey())
                 ->orderBy('box_no')
                 ->get()
@@ -119,7 +119,7 @@ class PoStructureService
                     'carton_no' => $box->carton_no,
                     'pack_type' => $box->pack_type,
                     'colour' => $box->colour?->colour_name,
-                    'size' => $box->size?->size_code,
+                    'size' => $box->size?->size_label,
                     'ean_code' => $box->ean_code,
                     'qty_per_box' => (float) $box->qty_per_box,
                     'box_count' => $box->box_count === null ? null : (int) $box->box_count,

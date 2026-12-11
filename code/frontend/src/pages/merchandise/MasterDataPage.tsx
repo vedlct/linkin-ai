@@ -51,24 +51,75 @@ import { qty } from "../sourcing/sourcing-format"
 
 const tabs = ["Buyers", "Suppliers", "Styles", "Materials"] as const
 
-type Tab = (typeof tabs)[number]
+export type Tab = (typeof tabs)[number]
 
 const statusTone: Record<string, string> = {
   Active: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
   Inactive: "bg-slate-100 text-slate-500 dark:bg-slate-500/15 dark:text-slate-400",
 }
 
-export function MasterDataPage() {
-  const [tab, setTab] = useState<Tab>("Buyers")
+/**
+ * What each of the four is called on a screen of its own.
+ *
+ * The tabbed screen says "master data", which is the right name for all four
+ * together and the wrong one for any single list — somebody sent to add a buyer
+ * should land on a page headed Buyers, with a button that says so.
+ *
+ * The descriptions are handed to PageHeader the way every other screen hands it
+ * one. It does not draw them today; they are kept short for that reason.
+ */
+const asItsOwnScreen: Record<Tab, { title: string; description: string; add: string }> = {
+  Buyers: {
+    title: "Buyers",
+    description: "The houses that place the orders, and the brands they order under.",
+    add: "Add a buyer",
+  },
+  Suppliers: {
+    title: "Suppliers",
+    description: "Who the yarn and the accessories are bought from.",
+    add: "Add a supplier",
+  },
+  Styles: {
+    title: "Styles",
+    description: "Every order, sample and consumption sheet points at one.",
+    add: "Add a style",
+  },
+  Materials: {
+    title: "Materials",
+    description: "The catalogue every stock lot and consumption sheet points at.",
+    add: "Add a material",
+  },
+}
+
+/**
+ * @param only  Show one of the four on its own, without the tab bar. Left out,
+ *              the screen is the four-tab master data page it has always been.
+ */
+export function MasterDataPage({ only }: { only?: Tab } = {}) {
+  const [chosen, setChosen] = useState<Tab>("Buyers")
   const [search, setSearch] = useState("")
   const [formShown, setFormShown] = useState(false)
   const [brandFor, setBrandFor] = useState<MasterBuyer | null>(null)
 
-  const buyers = useGetMasterBuyersQuery(undefined)
-  const suppliers = useGetMasterSuppliersQuery(undefined)
-  const styles = useGetMasterStylesQuery(undefined)
-  const materials = useGetMasterMaterialsQuery(undefined)
-  const reference = useGetReferenceDataQuery("units,colours,seasons,gauges,material_types")
+  const tab = only ?? chosen
+
+  // On a screen of its own, only that one list is asked for. It is not merely
+  // waste: buyers and styles sit behind the merchandise module and suppliers
+  // and materials behind sourcing, so a request for a list this person's role
+  // does not hold would come back refused and be shown as a failure.
+  const wanted = (which: Tab) => only === undefined || only === which
+
+  const buyers = useGetMasterBuyersQuery(undefined, {
+    // The style form picks a buyer from this list, so that screen needs it too.
+    skip: !wanted("Buyers") && !wanted("Styles"),
+  })
+  const suppliers = useGetMasterSuppliersQuery(undefined, { skip: !wanted("Suppliers") })
+  const styles = useGetMasterStylesQuery(undefined, { skip: !wanted("Styles") })
+  const materials = useGetMasterMaterialsQuery(undefined, { skip: !wanted("Materials") })
+  const reference = useGetReferenceDataQuery("units,colours,seasons,gauges,material_types", {
+    // Only the style and material forms have dropdowns to fill.
+    skip: only === "Buyers" || only === "Suppliers",
+  })
 
   const [createBuyer, creatingBuyer] = useCreateMasterBuyerMutation()
   const [createSupplier, creatingSupplier] = useCreateMasterSupplierMutation()
@@ -375,9 +426,9 @@ export function MasterDataPage() {
           hint: "What people write on paper. It cannot be changed afterwards.",
         },
         { name: "buyer_name", label: "Buyer", required: true },
-        { name: "country", label: "Country" },
-        { name: "default_currency", label: "Currency", placeholder: "USD" },
-        { name: "payment_terms", label: "Payment terms" },
+        { name: "country", label: "Country", required: false },
+        { name: "default_currency", label: "Currency", placeholder: "USD", required: false },
+        { name: "payment_terms", label: "Payment terms", required: false },
       ]
     }
 
@@ -404,12 +455,13 @@ export function MasterDataPage() {
         {
           name: "country",
           label: "Country",
+          required: false,
           hint: "Anywhere but Bangladesh means the money goes out under a letter of credit.",
         },
-        { name: "address", label: "Address", type: "textarea" },
-        { name: "default_currency", label: "Currency", placeholder: "USD" },
-        { name: "lead_time_days", label: "Lead time (days)", type: "number" },
-        { name: "notes", label: "Note", type: "textarea" },
+        { name: "address", label: "Address", type: "textarea", required: false },
+        { name: "default_currency", label: "Currency", placeholder: "USD", required: false },
+        { name: "lead_time_days", label: "Lead time (days)", type: "number", required: false },
+        { name: "notes", label: "Note", type: "textarea", required: false },
       ]
     }
 
@@ -431,6 +483,7 @@ export function MasterDataPage() {
           name: "season_id",
           label: "Season",
           type: "select",
+          required: false,
           options: [
             { label: dash, value: "" },
             ...seasons.map((season) => ({
@@ -443,6 +496,7 @@ export function MasterDataPage() {
           name: "gauge_id",
           label: "Gauge",
           type: "select",
+          required: false,
           options: [
             { label: dash, value: "" },
             ...gauges.map((gauge) => ({
@@ -451,8 +505,8 @@ export function MasterDataPage() {
             })),
           ],
         },
-        { name: "quality", label: "Quality" },
-        { name: "description", label: "Description", type: "textarea" },
+        { name: "quality", label: "Quality", required: false },
+        { name: "description", label: "Description", type: "textarea", required: false },
       ]
     }
 
@@ -489,6 +543,7 @@ export function MasterDataPage() {
         name: "type_id",
         label: "Type",
         type: "select",
+        required: false,
         options: [
           { label: dash, value: "" },
           ...materialTypes.map((type) => ({
@@ -497,12 +552,13 @@ export function MasterDataPage() {
           })),
         ],
       },
-      { name: "composition", label: "Composition", placeholder: "100% Merino Wool" },
-      { name: "count_or_spec", label: "Count / spec", placeholder: "2/28" },
+      { name: "composition", label: "Composition", placeholder: "100% Merino Wool", required: false },
+      { name: "count_or_spec", label: "Count / spec", placeholder: "2/28", required: false },
       {
         name: "colour_id",
         label: "Colour",
         type: "select",
+        required: false,
         options: [
           { label: dash, value: "" },
           ...colours.map((colour) => ({
@@ -511,17 +567,26 @@ export function MasterDataPage() {
           })),
         ],
       },
-      { name: "reorder_level", label: "Reorder level", type: "number" },
+      { name: "reorder_level", label: "Reorder level", type: "number", required: false },
     ]
   }, [buyers.data, colours, gauges, materialTypes, seasons, tab, units])
 
   const loading =
     buyers.isLoading || suppliers.isLoading || styles.isLoading || materials.isLoading
 
+  const heading = only
+    ? asItsOwnScreen[only]
+    : {
+        title: "Master data",
+        description:
+          "The four things everything else points at. A code cannot be renamed once it is in use, and nothing is ever deleted.",
+        add: `Add a ${tab.slice(0, -1).toLowerCase()}`,
+      }
+
   if (loading) {
     return (
       <div className="space-y-6">
-        <PageHeader title="Master data" />
+        <PageHeader title={heading.title} />
         <LoadingState />
       </div>
     )
@@ -532,8 +597,8 @@ export function MasterDataPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Master data"
-        description="The four things everything else points at. A code cannot be renamed once it is in use, and nothing is ever deleted."
+        title={heading.title}
+        description={heading.description}
         actions={
           <Button
             type="button"
@@ -543,15 +608,17 @@ export function MasterDataPage() {
             }}
           >
             <Plus />
-            Add a {tab.slice(0, -1).toLowerCase()}
+            {heading.add}
           </Button>
         }
       />
 
       <SearchFilterBar
-        filters={[...tabs]}
-        activeFilter={tab}
-        onFilterChange={(value) => setTab(value as Tab)}
+        // On a screen of its own there is nothing to switch between, so the row
+        // is a search box and nothing else.
+        filters={only ? undefined : [...tabs]}
+        activeFilter={only ? undefined : tab}
+        onFilterChange={only ? undefined : (value) => setChosen(value as Tab)}
         searchPlaceholder="Search by code or name"
         searchValue={search}
         onSearchChange={setSearch}
@@ -677,6 +744,7 @@ export function MasterDataPage() {
           {
             name: "brand_code",
             label: "Code",
+            required: false,
             hint: "Left empty, it is made from the name.",
           },
         ]}

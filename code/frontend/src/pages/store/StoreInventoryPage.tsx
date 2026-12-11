@@ -11,6 +11,7 @@ import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { cn } from "@/lib/utils"
 import { useGetStoreInventoryQuery, type StoreStockRow } from "@/services/linkin-api"
 import type { DataTableColumn } from "@/types/data-table"
+import { poNumbersOf } from "@/lib/po-search"
 
 import { dash, messageOf, qty, shortDate } from "./store-format"
 
@@ -43,7 +44,7 @@ export function StoreInventoryPage() {
 
       if (!query) return true
 
-      return [row.lot_no, row.material_code, row.material_name, row.supplier]
+      return [row.lot_no, row.material_code, row.material_name, row.supplier, ...poNumbersOf(row)]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
@@ -227,7 +228,7 @@ export function StoreInventoryPage() {
         filters={["In stock", "All lots", "Below reorder", "Claimed"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by item, lot or supplier"
+        searchPlaceholder="Search by PO, item, lot or supplier"
         searchValue={search}
         onSearchChange={setSearch}
         compact

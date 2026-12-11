@@ -1,6 +1,7 @@
 import { Search, X } from "lucide-react"
 import * as React from "react"
 
+import { poNumbersOf } from "@/lib/po-search"
 import { cn } from "@/lib/utils"
 import type {
   DataTableColumn,
@@ -119,9 +120,68 @@ export function DataTable<T extends object>({
   searchPlaceholder,
   emptyMessage,
   toolbar,
+  fitToScreen = false,
 }: DataTableProps<T>) {
   const scrollContainerRef = React.useRef<HTMLDivElement | null>(null)
+  const floatingRef = React.useRef<HTMLDivElement | null>(null)
   const [showStickyShadow, setShowStickyShadow] = React.useState(true)
+  // How wide the table is against its box, for the floating scrollbar.
+  const [widths, setWidths] = React.useState({ scroll: 0, client: 0 })
+
+  React.useEffect(() => {
+    const container = scrollContainerRef.current
+    if (!fitToScreen || !container) return
+    const measure = () =>
+      setWidths((now) =>
+        now.scroll === container.scrollWidth && now.client === container.clientWidth
+          ? now
+          : { scroll: container.scrollWidth, client: container.clientWidth }
+      )
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(container)
+    if (container.firstElementChild) observer.observe(container.firstElementChild)
+    return () => observer.disconnect()
+  }, [fitToScreen])
+
+  const floating = fitToScreen && widths.scroll > widths.client + 1
+
+  // A small copy of the headings, shown at the top of the screen once the
+  // table's own have scrolled away. The table scrolls sideways inside its box,
+  // which keeps its own headings from sticking, so the copy stands in.
+  const headRef = React.useRef<HTMLDivElement | null>(null)
+  const tableRef = React.useRef<HTMLTableElement | null>(null)
+  const [cellWidths, setCellWidths] = React.useState<number[]>([])
+  const [showHead, setShowHead] = React.useState(false)
+
+  React.useEffect(() => {
+    if (!fitToScreen) return
+    // Below the app's own bar at the top of the page.
+    const top = () => document.querySelector("header.sticky")?.getBoundingClientRect().bottom ?? 0
+    const check = () => {
+      const table = tableRef.current
+      const head = table?.tHead
+      if (!table || !head) return
+      const line = top()
+      const shown = head.getBoundingClientRect().bottom < line && table.getBoundingClientRect().bottom > line + 60
+      setShowHead(shown)
+      if (shown) {
+        const first = table.tBodies[0]?.rows[0]
+        if (first) {
+          const next = Array.from(first.cells).map((cell) => cell.getBoundingClientRect().width)
+          setCellWidths((now) => (now.length === next.length && now.every((w, i) => Math.abs(w - next[i]) < 0.5) ? now : next))
+        }
+        if (headRef.current && scrollContainerRef.current) headRef.current.scrollLeft = scrollContainerRef.current.scrollLeft
+      }
+    }
+    check()
+    window.addEventListener("scroll", check, true)
+    window.addEventListener("resize", check)
+    return () => {
+      window.removeEventListener("scroll", check, true)
+      window.removeEventListener("resize", check)
+    }
+  }, [fitToScreen])
 
   const [search, setSearch] = React.useState("")
   const [chosen, setChosen] = React.useState<Record<string, string>>({})
@@ -141,6 +201,12 @@ export function DataTable<T extends object>({
     () => data.map((row, index) => columns.map((column) => textOf(column, row, index))),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see above: the columns' identity, not the array itself
     [data, signature]
+  )
+
+  // A row is found by its PO number even where no column shows one.
+  const orderNumbers = React.useMemo(
+    () => data.map((row) => poNumbersOf(row).join(" ").toLowerCase()),
+    [data]
   )
 
   // Short tables are read whole; a toolbar over four rows is furniture.
@@ -222,7 +288,11 @@ export function DataTable<T extends object>({
       kept = kept.filter(({ index }) => {
         const text = cells[index]
 
-        if (term && !text.some((cell) => cell.toLowerCase().includes(term))) {
+        if (
+          term &&
+          !text.some((cell) => cell.toLowerCase().includes(term)) &&
+          !orderNumbers[index].includes(term)
+        ) {
           return false
         }
 
@@ -241,7 +311,7 @@ export function DataTable<T extends object>({
     }
 
     return kept
-  }, [data, cells, search, chosen, sort, indexOfKey])
+  }, [data, cells, orderNumbers, search, chosen, sort, indexOfKey])
 
   const isFiltered = search.trim() !== "" || Object.values(chosen).some((value) => value !== "")
 
@@ -349,17 +419,55 @@ export function DataTable<T extends object>({
         </div>
       ) : null}
 
+      {fitToScreen ? (
+        <div className="sticky top-0 z-30 h-0" aria-hidden>
+          <div
+            ref={headRef}
+            className={cn(
+              "overflow-hidden rounded-lg border border-border/80 bg-slate-100/95 shadow-md backdrop-blur transition-opacity duration-150 dark:bg-slate-800/95",
+              showHead && cellWidths.length === columns.length ? "opacity-100" : "pointer-events-none opacity-0"
+            )}
+          >
+            <div className="flex" style={{ width: widths.scroll || undefined }}>
+              {columns.map((column, index) => (
+                <div
+                  key={String(column.key)}
+                  style={{ width: cellWidths[index], minWidth: cellWidths[index] }}
+                  className={cn(
+                    "shrink-0 truncate border-r border-border/70 px-2 py-1 text-[10px] font-semibold tracking-wide text-muted-foreground uppercase last:border-r-0",
+                    column.stickyClassName && "sticky right-0 border-l bg-slate-100 dark:bg-slate-800"
+                  )}
+                  title={column.header}
+                >
+                  {column.header}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <div className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
         <div
           ref={scrollContainerRef}
-          className="overflow-x-auto"
+          className={cn(
+            "overflow-x-auto",
+            // The floating bar below does the sideways scrolling; this one's own
+            // bar, under the last row, would only be a second one.
+            floating && "[scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          )}
           onScroll={(event) => {
             const container = event.currentTarget
             const maxScrollLeft = container.scrollWidth - container.clientWidth
             setShowStickyShadow(container.scrollLeft < maxScrollLeft)
+            if (floatingRef.current && floatingRef.current.scrollLeft !== container.scrollLeft) {
+              floatingRef.current.scrollLeft = container.scrollLeft
+            }
+            if (headRef.current) headRef.current.scrollLeft = container.scrollLeft
           }}
         >
           <table
+            ref={tableRef}
             className={cn(
               "min-w-full border-separate border-spacing-0 text-left",
               compact ? "text-xs" : "text-sm"
@@ -494,6 +602,24 @@ export function DataTable<T extends object>({
           </table>
         </div>
       </div>
+
+      {/* The sideways scrollbar, kept at the foot of the screen while the
+          table is on it, so a wide table can be moved without going to its end. */}
+      {floating ? (
+        <div
+          ref={floatingRef}
+          onScroll={(event) => {
+            const container = scrollContainerRef.current
+            if (container && container.scrollLeft !== event.currentTarget.scrollLeft) {
+              container.scrollLeft = event.currentTarget.scrollLeft
+            }
+          }}
+          className="sticky bottom-0 z-30 -mt-2 overflow-x-auto rounded-b-xl border-t border-border/60 bg-card/95 backdrop-blur"
+          aria-hidden
+        >
+          <div style={{ width: widths.scroll, height: 12 }} />
+        </div>
+      ) : null}
     </div>
   )
 }

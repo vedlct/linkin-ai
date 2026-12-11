@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Field Entry Engine – Prototype</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1c1b1a;--mut:#6f6c66;--line:#e3e0d9;--acc:#f59e0b;--okbg:#ecfdf5;--okln:#86e0b8;--okink:#066e48;--shadow:0 1px 2px rgba(0,0,0,.05);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#171614;--card:#201f1d;--ink:#f0eee9;--mut:#a09c94;--line:#37352f;--okbg:#10261d;--okln:#1f6b4c;--okink:#6fe0b0;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 "Segoe UI",system-ui,Arial,sans-serif}
+.wrap{max-width:860px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:4px 0 2px}
+.sub{color:var(--mut);font-size:13px;margin:0 0 14px}
+.tabs{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px}
+.tab{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 12px;cursor:pointer;white-space:nowrap;font:inherit;font-size:13px}
+.tab.on{border-color:var(--acc);background:#fff4dc;color:#6b4300;font-weight:600}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .tab.on{background:#3a2c10;color:#ffd58a}}
+.card{scroll-margin-top:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:10px;box-shadow:var(--shadow)}
+.lbl{font-size:12px;color:var(--mut);font-weight:600;margin:0 0 6px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.chip.sel{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.add{border-style:dashed;color:var(--mut)}
+.chip:focus-visible,.tab:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
+.st{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font:inherit;font-size:12px;font-weight:700;background:var(--card);color:var(--ink);cursor:pointer}
+.st i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+.st.sel{background:color-mix(in srgb,var(--c) 18%,var(--card));border-color:var(--c)}
+.entry{border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:12px;padding:12px;margin-top:12px}
+.eh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.tag{background:#fff4dc;color:#6b4300;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .tag{background:#3a2c10;color:#ffd58a}}
+.sp{flex:1}
+.lk{background:none;border:0;color:#2563eb;font:inherit;font-size:12px;cursor:pointer;padding:2px 4px}
+.grid{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px;align-items:flex-end}
+.grid label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:4px}
+input[type=date],input[type=text]{font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+input[type=text]{width:100%}
+.chk{flex-direction:row!important;align-items:center;gap:6px!important;padding:9px 12px;border:1px solid var(--line);border-radius:10px}
+.warn{color:#b45309;font-size:12px;margin-top:8px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:7px 12px;font:inherit;font-size:13px;cursor:pointer}
+.btn.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn[disabled]{opacity:.4;cursor:default}
+.xl{background:var(--okbg);border:1px solid var(--okln);border-radius:12px;padding:12px;margin-top:14px}
+.xl b{color:var(--okink);font-size:12px}
+.xl input{margin-top:6px;font-family:Consolas,monospace;font-size:13px;border-color:var(--okln)}
+.ov{color:#b45309;font-size:12px;margin-top:6px}
+.empty{color:var(--mut);font-size:13px;padding:14px 0 2px}
+table{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:8px}
+td,th{text-align:left;padding:8px;border-top:1px solid var(--line);vertical-align:top}
+th{width:34%;color:var(--mut);font-weight:600}
+td{font-family:Consolas,monospace;word-break:break-word}
+.cnt{color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Field Entry Engine – prototype</h1>
+  
+  <div id="panel"></div>
+  <div class="card">
+    <div class="lbl">Excel row preview (4 columns, entries theke auto-generate)</div>
+    <table id="sum"></table><div class="bar"><button class="btn pri" data-a="save">Save form (demo JSON)</button></div><pre id="json" style="font-size:11px;overflow-x:auto;max-height:260px"></pre>
+  </div>
+</div>
+<script>
+const FIELDS=[
+{k:'8',title:'TEN. TRMS (SWING + PCKING) ETA DT',lab:'ITEMS',items:['SEWING ITEMS','PACKING ITEMS','TRIMS','POLY','CTN'],st:['IN-HOUSE','PARTIALLY IN-HOUSE','ORDERED','PENDING','TBA'],at:['inhouse','eta','revised','comment']},
+{k:'9',title:'ATTACHMENT (ZIPPER/BUTTON/BADGE/FABRIC)',lab:'ATTACHMENTS',items:['ZIPPER','BUTTON','BADGE','FABRIC','DRAWSTRING','EYELET','NECK TAPE','LABEL','PATCH'],st:['IN-HOUSE','PARTIALLY IN-HOUSE','ORDERED','TBA','N/A'],at:['inhouse','eta','revised','comment']},
+{k:'10',title:'NYL-SPAN/LUREX/NYL/ELASTIC',lab:'YARN',items:['NYLON-SPANDEX','NYLON','SPANDEX','LUREX','ELASTIC'],st:['IN-HOUSE','PARTIALLY IN-HOUSE','ORDERED','FACTORY WILL ARRANGE','TBA'],at:['inhouse','eta','revised','balance','comment']},
+{k:'11',title:'PROD APPROVAL STATUS',lab:'SAMPLE PHASE',items:['PP','PPS','FFP','FIT','2ND FIT','3RD FIT','SIZE SET','TOP'],st:['OK','NOT OK','RUNNING','SENT','WILL SEND','REPEAT','WAITING FOR YARN'],at:['date','comment']}
+];
+const COL={'IN-HOUSE':'#10b981','OK':'#10b981','PARTIALLY IN-HOUSE':'#f59e0b','PENDING':'#f59e0b','RUNNING':'#f59e0b','WAITING FOR YARN':'#f59e0b','ORDERED':'#3b82f6','SENT':'#3b82f6','WILL SEND':'#3b82f6','FACTORY WILL ARRANGE':'#8b5cf6','REPEAT':'#8b5cf6','NOT OK':'#f43f5e','TBA':'#94a3b8','N/A':'#94a3b8'};
+const LBL={inhouse:'In-house date',eta:'ETA',balance:'Balance ETA',date:'Date'};
+const S={};let cur='8',uid=1,picked=new Set();
+FIELDS.forEach(f=>S[f.k]={na:false,entries:[],manual:null,extra:[]});
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const dm=d=>d?d.slice(8,10)+'/'+d.slice(5,7):'';
+const F=k=>FIELDS.find(f=>f.k===k);
+
+function gen(f){
+  const s=S[f.k];
+  if(s.na)return 'N/A';
+  return s.entries.map(e=>{
+    let t=e.items.join('+')+(e.status?': '+e.status:'');
+    if(e.inhouse)t+=' ('+dm(e.inhouse)+')';
+    if(e.eta)t+=' ETA '+dm(e.eta)+(e.revised?' (REV)':'');
+    if(e.balance&&e.status==='PARTIALLY IN-HOUSE')t+=' BAL ETA '+dm(e.balance);
+    if(e.date)t+=' '+dm(e.date);
+    if(e.comment)t+=' - '+e.comment;
+    return t;
+  }).join(' | ');
+}
+function warn(f,e){
+  if(!e.status)return 'Status pick koro';
+  if(f.at.includes('inhouse')&&e.status==='IN-HOUSE'&&!e.inhouse)return 'IN-HOUSE hole In-house date lagbe';
+  if(f.at.includes('eta')&&e.status==='ORDERED'&&!e.eta)return 'ORDERED hole ETA lagbe';
+  if(f.at.includes('balance')&&e.status==='PARTIALLY IN-HOUSE'&&!e.balance)return 'PARTIALLY IN-HOUSE hole Balance ETA dile bhalo';
+  return '';
+}
+function summary(){
+  $('#sum').innerHTML=FIELDS.map(f=>{const s=S[f.k];const t=s.manual!==null?s.manual:gen(f);return `<tr><th>${f.k}. ${esc(f.title)}</th><td>${esc(t)||'—'}</td></tr>`}).join('');
+}
+function xlUpdate(k){
+  const f=F(k),s=S[k];
+  const inp=$('#xl-'+k);if(inp&&document.activeElement!==inp)inp.value=s.manual!==null?s.manual:gen(f);
+  const ov=$('#ov-'+k);if(ov)ov.style.display=s.manual!==null?'block':'none';
+  summary();
+}
+function sec(f){
+  const s=S[f.k];
+  const used=new Set(s.entries.flatMap(e=>e.items));
+  const all=[...f.items,...s.extra];
+  const pc=s.entries.filter(e=>picked.has(e.id)).length;
+  let h=`<section class="card" id="sec-${f.k}" data-fk="${f.k}"><div class="eh"><span class="tag">${f.k}</span><b>${esc(f.title)}</b><span class="sp"></span><span class="cnt">${s.entries.length} row</span></div>`;
+  h+=`<div class="lbl">${f.lab} · pick any</div><div class="chips">`+all.map(i=>`<button class="chip ${used.has(i)?'sel':''}" data-a="item" data-i="${esc(i)}">${esc(i)}</button>`).join('')+`<button class="chip add" data-a="add">+ Add item</button></div>`;
+  if(!s.entries.length)h+=`<div class="empty"></div>`;
+  s.entries.forEach(e=>{
+    const w=warn(f,e);
+    h+=`<div class="entry" style="border-left-color:${COL[e.status]||'var(--line)'}"><div class="eh">
+    
+    ${e.items.map(i=>`<span class="tag">${esc(i)}</span>`).join('')}<span class="sp"></span>
+    ${e.items.length>1?`<button class="lk" data-a="ungroup" data-id="${e.id}">Ungroup</button>`:''}</div>
+    <div class="chips">`+f.st.map(x=>`<button class="st ${e.status===x?'sel':''}" style="--c:${COL[x]}" data-a="status" data-id="${e.id}" data-v="${esc(x)}"><i></i>${esc(x)}</button>`).join('')+`</div><div class="grid">`;
+    f.at.forEach(a=>{
+      if(a==='balance'&&e.status!=='PARTIALLY IN-HOUSE')return;
+      if(LBL[a])h+=`<label>${LBL[a]}<input type="date" data-a="fld" data-id="${e.id}" data-f="${a}" value="${e[a]||''}"></label>`;
+      if(a==='revised')h+=`<label class="chk"><input type="checkbox" data-a="rev" data-id="${e.id}" ${e.revised?'checked':''}> ETA revised</label>`;
+    });
+    h+=`</div>`;
+    if(f.at.includes('comment'))h+=`<div style="margin-top:10px"><input type="text" placeholder="Comment, e.g. POLY+CTN PENDING" data-a="cm" data-id="${e.id}" value="${esc(e.comment||'')}"></div>`;
+    if(w)h+=`<div class="warn">⚠ ${w}</div>`;
+    h+=`</div>`;
+  });
+  h+=`<div class="bar"></div>
+  <div class="xl"><b>EXCEL CELL</b> 
+  <input type="text" id="xl-${f.k}" data-a="xl" placeholder="Pick above, or type the cell"><div class="ov" id="ov-${f.k}" style="display:none">⚠ Manual override on. Picks change korle cell update hobe na. <button class="lk" data-a="regen">Picks diye regenerate</button></div></div></section>`;
+  return h;
+}
+function render(k){
+  if(k){$('#sec-'+k).outerHTML=sec(F(k));xlUpdate(k)}
+  else{$('#panel').innerHTML=FIELDS.map(sec).join('');FIELDS.forEach(f=>xlUpdate(f.k))}
+}
+const E=id=>S[cur].entries.find(e=>e.id==id);
+const fk=el=>{const x=el.closest('[data-fk]');if(x)cur=x.dataset.fk;return !!x};
+document.addEventListener('click',ev=>{
+  const b=ev.target.closest('[data-a]');if(!b)return;
+  if(b.dataset.a==='save'){$('#json').textContent=JSON.stringify(Object.fromEntries(FIELDS.map(f=>[f.k,{entries:S[f.k].entries,manualExcel:S[f.k].manual,excel:S[f.k].manual!==null?S[f.k].manual:gen(f)}])),null,2);return}
+  if(!fk(b))return;
+  const a=b.dataset.a,s=S[cur];
+  if(a==='item'){const i=b.dataset.i;const ex=s.entries.find(e=>e.items.includes(i));
+    if(ex){ex.items=ex.items.filter(x=>x!==i);if(!ex.items.length)s.entries=s.entries.filter(e=>e!==ex);picked.delete(ex.id)}
+    else s.entries.push({id:uid++,items:[i],status:'',comment:''});render(cur)}
+  else if(a==='add'){const n=(prompt('Notun item er nam:')||'').trim().toUpperCase();
+    if(n){const f=F(cur);if(![...f.items,...s.extra].includes(n))s.extra.push(n);if(!s.entries.some(e=>e.items.includes(n)))s.entries.push({id:uid++,items:[n],status:'',comment:''});render(cur)}}
+  else if(a==='status'){const e=E(b.dataset.id);e.status=e.status===b.dataset.v?'':b.dataset.v;render(cur)}
+  else if(a==='merge'){const sel=s.entries.filter(e=>picked.has(e.id));const f0=sel[0];
+    f0.items=sel.flatMap(e=>e.items);s.entries=s.entries.filter(e=>e===f0||!picked.has(e.id));sel.forEach(e=>picked.delete(e.id));render(cur)}
+  else if(a==='ungroup'){const e=E(b.dataset.id),i=s.entries.indexOf(e);
+    const parts=e.items.map(x=>({...e,id:uid++,items:[x]}));s.entries.splice(i,1,...parts);render(cur)}
+  else if(a==='all'){const f0=s.entries[0];s.entries.forEach(e=>{if(e!==f0)Object.assign(e,{status:f0.status,inhouse:f0.inhouse,eta:f0.eta,revised:f0.revised,balance:f0.balance,date:f0.date})});render(cur)}
+  else if(a==='clear'){if(confirm('Ei field er sob entry muche felbe?')){s.entries=[];s.manual=null;render(cur)}}
+  else if(a==='regen'){s.manual=null;render(cur)}
+});
+document.addEventListener('change',ev=>{
+  const t=ev.target,a=t.dataset.a;if(!a||!fk(t))return;
+  if(a==='pk'){const id=+t.dataset.id;t.checked?picked.add(id):picked.delete(id);render(cur)}
+  else if(a==='fld'){E(t.dataset.id)[t.dataset.f]=t.value;render(cur)}
+  else if(a==='rev'){E(t.dataset.id).revised=t.checked;xlUpdate(cur)}
+});
+document.addEventListener('input',ev=>{
+  const t=ev.target,a=t.dataset.a;if(!a||!fk(t))return;
+  if(a==='cm'){E(t.dataset.id).comment=t.value;xlUpdate(cur)}
+  else if(a==='xl'){S[cur].manual=t.value;$('#ov-'+cur).style.display='block';summary()}
+});
+render();
+</script>
+</body>
+</html>

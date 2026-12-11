@@ -29,13 +29,14 @@ class DesignConsumptionRequest extends BaseModel
     protected $primaryKey = 'request_id';
 
     protected $fillable = [
-        'po_id', 'revision_no', 'is_current', 'status', 'requested_by',
+        'po_id', 'style_id', 'company_id', 'revision_no', 'is_current', 'status', 'requested_by',
         'requested_at', 'prepared_by', 'submitted_at', 'approved_by',
         'approved_at', 'rejection_reason', 'remarks',
     ];
 
     /**
-     * A request reaches a company through the order it is for.
+     * An order sheet reaches a company through its order; a style sheet,
+     * which has no order, carries the company itself.
      */
     protected static function booted(): void
     {
@@ -52,10 +53,16 @@ class DesignConsumptionRequest extends BaseModel
                 return;
             }
 
-            $builder->whereIn(
-                $builder->getModel()->qualifyColumn('po_id'),
-                DB::table('purchase_orders')->select('po_id')->where('company_id', $companyId)
-            );
+            $model = $builder->getModel();
+
+            $builder->where(fn ($q) => $q
+                ->whereIn(
+                    $model->qualifyColumn('po_id'),
+                    DB::table('purchase_orders')->select('po_id')->where('company_id', $companyId)
+                )
+                ->orWhere(fn ($q) => $q
+                    ->whereNull($model->qualifyColumn('po_id'))
+                    ->where($model->qualifyColumn('company_id'), $companyId)));
         });
     }
 
@@ -101,6 +108,17 @@ class DesignConsumptionRequest extends BaseModel
     public function order()
     {
         return $this->belongsTo(PurchaseOrder::class, 'po_id', 'po_id');
+    }
+
+    public function style()
+    {
+        return $this->belongsTo(Style::class, 'style_id', 'style_id');
+    }
+
+    /** A sheet for a style, asked for without an order. */
+    public function isForStyle(): bool
+    {
+        return $this->po_id === null;
     }
 
     public function items()

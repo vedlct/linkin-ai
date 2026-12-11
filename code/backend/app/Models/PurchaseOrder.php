@@ -33,13 +33,15 @@ class PurchaseOrder extends BaseModel
         'unit_price', 'order_date', 'delivery_date', 'ccd', 'yarn_eta',
         'item_name_code', 'pp_status', 'shipment_sample', 'remarks',
         'total_yarn_kg', 'total_fabric_kg', 'total_accessories_qty',
-        'required_yarn_qty',
+        'required_yarn_qty', 'costing_minutes',
     ];
 
     protected function casts(): array
     {
         return [
             'order_qty' => 'decimal:2',
+            'costing_minutes' => 'decimal:2',
+            'total_minutes' => 'decimal:2',
             'confirmed_qty' => 'decimal:2',
             'shipped_qty' => 'decimal:2',
             'balance_qty' => 'decimal:2',
@@ -76,6 +78,19 @@ class PurchaseOrder extends BaseModel
     public function gauge()
     {
         return $this->belongsTo(Gauge::class, 'gauge_id', 'gauge_id');
+    }
+
+    /**
+     * The brand the order was placed under.
+     *
+     * Bestseller is one buyer and ONLY, JACK & JONES and VERO MODA are three of
+     * their brands. The master schedule is written by brand rather than by
+     * buyer — its first column says ONLY, not Bestseller — so the schedule
+     * screen needs this to write the sheet the way the sheet is written.
+     */
+    public function brand()
+    {
+        return $this->belongsTo(BuyerBrand::class, 'brand_id', 'brand_id');
     }
 
     public function items()

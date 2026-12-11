@@ -92,6 +92,15 @@ export const purchaseOrderWorkflowHeaderRows: DataTableHeaderRow[] = [
         labelClassName: "text-slate-900 dark:text-slate-100",
       },
       {
+        // The GM's master schedule, as it stands for this order.
+        key: "master-schedule",
+        label: "Master Schedule",
+        colSpan: 6,
+        className:
+          "border-r-2 border-border/90 bg-orange-100 text-center dark:bg-orange-500/20",
+        labelClassName: "text-slate-900 dark:text-slate-100",
+      },
+      {
         key: "design-controller",
         label: "Design Controller",
         colSpan: 3,
@@ -151,6 +160,12 @@ export const purchaseOrderWorkflowHeaderRows: DataTableHeaderRow[] = [
       { key: "ppStatus", label: "PP Status", className: "bg-sky-50 dark:bg-sky-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
       { key: "shipmentSample", label: "Shipment Sample", className: "bg-sky-50 dark:bg-sky-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
       { key: "remarks", label: "Remarks", className: "border-r-2 border-border/90 bg-sky-50 dark:bg-sky-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
+      { key: "scheduleMonth", label: "Schedule Month", className: "bg-orange-50 dark:bg-orange-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
+      { key: "inspectionDate", label: "PRPSED INSP DT", className: "bg-orange-50 dark:bg-orange-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
+      { key: "yarnLocal", label: "Yarn LOC", className: "bg-orange-50 dark:bg-orange-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
+      { key: "yarnImport", label: "Yarn IMP", className: "bg-orange-50 dark:bg-orange-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
+      { key: "trimsEta", label: "Trims ETA", className: "bg-orange-50 dark:bg-orange-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
+      { key: "productionStatus", label: "PROD STATUS", className: "border-r-2 border-border/90 bg-orange-50 dark:bg-orange-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
       { key: "totalYarnKg", label: "Total Yarn (kg)", className: "bg-violet-50 dark:bg-violet-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
       { key: "totalFabricKg", label: "Total Fabric (kg)", className: "bg-violet-50 dark:bg-violet-500/15", labelClassName: "text-slate-900 dark:text-slate-100" },
       {
@@ -411,6 +426,43 @@ export function getPurchaseOrderWorkflowColumns(
       header: "Remarks",
       className: "border-r-2 border-border/90",
       render: (row) => getTextValue(buildMerchandiserRemarks(row)),
+    },
+    // The GM's master schedule, as it stands for this order.
+    {
+      key: "scheduleMonth",
+      header: "Schedule Month",
+      // The month tabs above the list choose by month, across every page.
+      filterable: false,
+      render: (row) =>
+        row.schedule?.month
+          ? new Date(row.schedule.month + "T00:00:00").toLocaleDateString("en-GB", { month: "short", year: "numeric" })
+          : "-",
+    },
+    {
+      key: "inspectionDate",
+      header: "PRPSED INSP DT",
+      render: (row) => getTextValue(row.schedule?.inspection_date ?? undefined),
+    },
+    {
+      key: "yarnLocal",
+      header: "Yarn LOC",
+      render: (row) => getTextValue(row.schedule?.yarn_local_status ?? undefined),
+    },
+    {
+      key: "yarnImport",
+      header: "Yarn IMP",
+      render: (row) => getTextValue(row.schedule?.yarn_import_status ?? undefined),
+    },
+    {
+      key: "trimsEta",
+      header: "Trims ETA",
+      render: (row) => getTextValue(row.schedule?.trims_eta ?? undefined),
+    },
+    {
+      key: "productionStatus",
+      header: "PROD STATUS",
+      className: "border-r-2 border-border/90",
+      render: (row) => getTextValue(row.schedule?.production_status_note ?? undefined),
     },
     {
       key: "totalYarnKg",

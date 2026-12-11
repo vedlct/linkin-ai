@@ -70,6 +70,15 @@ export type DataTableProps<T extends object> = {
    */
   searchable?: boolean
 
+  /**
+   * A sideways scrollbar that floats at the foot of the screen.
+   *
+   * For a table wider than the page: its own scrollbar sits under the last
+   * row, a long way down. This one stays at the bottom of the screen while the
+   * table is on it, and moves the table with it. The page scrolls as usual.
+   */
+  fitToScreen?: boolean
+
   /** The per-column dropdowns. On by default, independently of the search box. */
   columnFilters?: boolean
 

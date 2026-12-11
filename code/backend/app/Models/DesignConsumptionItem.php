@@ -31,13 +31,13 @@ class DesignConsumptionItem extends BaseModel
      * net figure and the allowance.
      */
     protected $fillable = [
-        'request_id', 'material_id', 'colour_id', 'size_id', 'uom_id',
+        'request_id', 'material_id', 'colour_id', 'size_id', 'uom_id', 'yarn_count',
         'consumption_per_unit', 'wastage_pct', 'remarks',
     ];
 
     /**
      * A line reaches a company through the request, and the request through its
-     * order.
+     * order — or, for a style sheet, its own company.
      */
     protected static function booted(): void
     {
@@ -57,9 +57,11 @@ class DesignConsumptionItem extends BaseModel
             $builder->whereIn(
                 $builder->getModel()->qualifyColumn('request_id'),
                 DB::table('design_consumption_requests AS r')
-                    ->join('purchase_orders AS o', 'o.po_id', '=', 'r.po_id')
+                    ->leftJoin('purchase_orders AS o', 'o.po_id', '=', 'r.po_id')
                     ->select('r.request_id')
-                    ->where('o.company_id', $companyId)
+                    // A style sheet has no order and carries the company itself.
+                    ->where(fn ($q) => $q->where('o.company_id', $companyId)
+                        ->orWhere(fn ($q) => $q->whereNull('r.po_id')->where('r.company_id', $companyId)))
             );
         });
     }

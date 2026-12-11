@@ -104,6 +104,12 @@ class PoExtractor
      */
     private array $patterns = [];
 
+    /** @var array<int, string> names of the parties to the order, lower-cased */
+    private array $parties = [];
+
+    /** Whether this document writes its dates day first, where it has shown which. */
+    private ?bool $dayFirst = null;
+
     public function __construct(?int $buyerId = null)
     {
         foreach (PoFieldDefinition::formFor($buyerId) as $field) {
@@ -132,6 +138,23 @@ class PoExtractor
         $fields = [];
         $lines = [];
         $warnings = [];
+
+        // The names of the parties to the order — every "NAME:" with an
+        // "ADDRESS:" under it. A bare NAME label is otherwise read as the
+        // style's name, and MGF's order names its customer, its vendor and its
+        // bill-to that way: "Victoria's Secret Direct Brand Mgmt" is not a sweater.
+        $this->parties = [];
+        $this->dayFirst = $this->dayFirstIn($pages);
+
+        foreach ($pages as $page) {
+            if (preg_match_all('/NAME\s*:\s*([^
+
+]+?)\s*\R\s*ADDRESS\s*:/iu', (string) ($page['full_page_text'] ?? ''), $m) > 0) {
+                foreach ($m[1] as $name) {
+                    $this->parties[] = mb_strtolower(trim($name));
+                }
+            }
+        }
 
         foreach ($pages as $page) {
             $number = (int) ($page['page_number'] ?? 0);
@@ -167,6 +190,13 @@ class PoExtractor
         }
 
         $lines = $this->dropDuplicateLines($lines);
+
+        // The certificates the order asks for. No buyer labels them; they are
+        // said in passing — "this PO uses BCI credit", "Fabric must have GOTS
+        // or OCS certification" — and CRTFCTE is a column of the schedule.
+        if (isset($this->types['certificate']) && ! isset($fields['certificate'])) {
+            $this->collect($fields, $this->certificatesIn($pages));
+        }
 
         // Every table that was read, before one of them is chosen. The style is
         // taken from all of them: Lane Bryant heads its detail table "Style 5 -
@@ -363,6 +393,10 @@ class PoExtractor
     {
         $found = [];
 
+        // Lines left in a contact block. Under "Ihr Ansprechpartner:" (your
+        // contact), Strauss writes "Name: Erol" — a person, not the style.
+        $contact = 0;
+
         foreach (preg_split('/\R/u', $text) ?: [] as $line) {
             $line = trim($line);
 
@@ -370,9 +404,25 @@ class PoExtractor
                 continue;
             }
 
+            if (preg_match('/^([^:]{3,40}):?$/u', $line, $heading) === 1
+                && ($this->headerSynonyms['buyer_contact'] ?? []) !== []
+                && in_array($this->flatten($heading[1]), $this->headerSynonyms['buyer_contact'], true)) {
+                $contact = 6;
+
+                continue;
+            }
+
+            $contact = max(0, $contact - 1);
+
             // Several pairs can share a line: "Incoterms: FCA DAC  Mode of Transp: AIR"
             if (preg_match_all('/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 .\/#°-]{1,38}):\s*([^:]{1,80}?)(?=\s{2,}[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 .\/#°-]{1,38}:|$)/u', $line, $matches, PREG_SET_ORDER)) {
                 foreach ($matches as $match) {
+                    if ($contact > 0 && $this->flatten($match[1]) === 'name') {
+                        $this->pair($found, 'contact', $match[2], $page);
+
+                        continue;
+                    }
+
                     $this->pair($found, $match[1], $match[2], $page);
                 }
             }
@@ -443,6 +493,12 @@ class PoExtractor
             return;
         }
 
+        // A value that is another label with its own value — BESTSELLER's
+        // "Description" cell holds "Gauge: 12GG" — is that label's, not this one's.
+        if (preg_match('/^([^:\n]{1,30}):\s*\S/u', $value, $m) === 1 && $this->isKnownLabel($m[1])) {
+            return;
+        }
+
         [$key, $confidence] = $this->matchLabel($label);
 
         if ($key === null) {
@@ -455,6 +511,10 @@ class PoExtractor
         // quantity column whose cell reads "Purchase U.O.M.". Leaving it out
         // lets a later page, or a person, answer properly.
         if ($value === null || $value === '') {
+            return;
+        }
+
+        if (in_array($key, ['style_name', 'style_details'], true) && in_array(mb_strtolower($value), $this->parties, true)) {
             return;
         }
 
@@ -490,6 +550,13 @@ class PoExtractor
         $contained = null;
         $synonyms = $vocabulary === 'line' ? $this->lineSynonyms : $this->headerSynonyms;
 
+        // A label about money or cloth is never about the order's own facts, so
+        // a one-word synonym inside it does not count: "Bank Name" is not the
+        // style's name, and "Origin of Fabric" is not where the garment is made.
+        // Nor does one inside a label joining two things: "Number & Name" is a
+        // department's, not the style's.
+        $elsewhere = preg_match('/\b(bank|banking|account|swift|iban|fabric|vendor|supplier|retail|ticket)\b|\s&\s/u', $needle) === 1;
+
         foreach ($synonyms as $key => $words) {
             foreach ($words as $word) {
                 if ($needle === $word) {
@@ -499,15 +566,29 @@ class PoExtractor
                 // "initial delivery date to forwarder" contains "delivery date".
                 // Worth taking, worth flagging: the longest containing synonym
                 // wins so a two-word match does not beat a five-word one.
-                if ($contained === null && mb_strlen($word) >= 4 && str_contains($needle, $word)) {
-                    $contained = [$key, self::CONTAINED, mb_strlen($word)];
-                } elseif ($contained !== null && mb_strlen($word) > $contained[2] && str_contains($needle, $word)) {
+                //
+                // Only as whole words: "Portal date" does not contain "port".
+                if (mb_strlen($word) < 4 || ! $this->holdsWords($needle, $word)) {
+                    continue;
+                }
+
+                if ($elsewhere && ! str_contains($word, ' ')) {
+                    continue;
+                }
+
+                if ($contained === null || mb_strlen($word) > $contained[2]) {
                     $contained = [$key, self::CONTAINED, mb_strlen($word)];
                 }
             }
         }
 
         return $contained === null ? [null, 0.0] : [$contained[0], $contained[1]];
+    }
+
+    /** Does the phrase hold these words, as words and not inside longer ones? */
+    private function holdsWords(string $phrase, string $words): bool
+    {
+        return preg_match('/(?<![\p{L}\p{N}])'.preg_quote($words, '/').'(?![\p{L}\p{N}])/u', $phrase) === 1;
     }
 
     /** Is this text one of the words the documents use as a heading? */
@@ -1444,6 +1525,18 @@ class PoExtractor
             array_map(fn ($l) => $l['style_no'] ?? null, $lines)
         )));
 
+        // Several styles in one order — KARIBAN orders PK903 and PK910 on one
+        // sheet. Named together, so nobody takes the order for one style;
+        // each becomes its own row where the order is put on the schedule.
+        if (count($styles) > 1 && count($styles) <= 6) {
+            return ['style_no' => [
+                'value' => implode(' / ', array_map('strval', $styles)),
+                'confidence' => self::DERIVED,
+                'page' => (int) ($lines[0]['source_page'] ?? 1),
+                'label' => count($styles).' styles in the line table',
+            ]];
+        }
+
         if (count($styles) !== 1) {
             return [];
         }
@@ -1768,7 +1861,7 @@ class PoExtractor
         }
 
         return match ($this->types[$key] ?? 'text') {
-            'date' => Dates::toIso($value),
+            'date' => Dates::toIso($value, $this->dayFirst),
 
             'number', 'money' => (function () use ($value) {
                 $number = $this->number($value);
@@ -1794,7 +1887,7 @@ class PoExtractor
     private function normaliseText(string $key, string $value): ?string
     {
         if ($key !== 'currency') {
-            return $value;
+            return $this->checkText($key, $value);
         }
 
         if (preg_match('/(?<![A-Z])(USD|EUR|GBP|BDT|CHF|JPY|CNY|SEK|DKK|NOK|CAD|AUD|PLN|CZK|HKD|SGD)(?![A-Z])/u', mb_strtoupper($value), $m) === 1) {
@@ -1804,5 +1897,178 @@ class PoExtractor
         // A bare three-letter word on its own is taken as the code; anything
         // longer is a sentence that happens to sit in the currency column.
         return preg_match('/^[A-Za-z]{3}$/u', $value) === 1 ? mb_strtoupper($value) : null;
+    }
+    /**
+     * Words that head a column of a line table, and are therefore never a style.
+     * GMS heads its table "STORE DESCR. DISPO COLOR/DESCR", and DISPO sat
+     * beside "ARTICLE NO." closely enough to be read as the article.
+     */
+    private const NOT_A_STYLE = ['dispo', 'descr', 'description', 'color', 'colour', 'size', 'sizes', 'qty', 'quantity', 'total', 'price', 'store', 'name', 'n/a', 'na', 'tbc', 'tba'];
+
+    /** How each country is written in full, from the codes these documents use. */
+    private const COUNTRIES = [
+        'BD' => 'BANGLADESH', 'CN' => 'CHINA', 'IN' => 'INDIA', 'PK' => 'PAKISTAN', 'VN' => 'VIETNAM',
+        'KH' => 'CAMBODIA', 'TR' => 'TURKEY', 'LK' => 'SRI LANKA', 'MM' => 'MYANMAR', 'ID' => 'INDONESIA',
+    ];
+
+    /**
+     * What a text field's value has to look like to be that field at all.
+     *
+     * Each rule here is a reading that came back wrong from a real order:
+     * a bank as the style name, a row of store numbers as the brand, a
+     * barcode as the product category, a description of the goods as the
+     * shipping mode. A wrong value in a full-looking form gets confirmed;
+     * an empty box gets filled in.
+     */
+    private function checkText(string $key, string $value): ?string
+    {
+        // A block that names its parts — "ID: 36015488 NAME: MGF/BEST WOOL
+        // SWEATERS LTD ADDRESS: JARUN…" — means the part after NAME.
+        if (in_array($key, ['factory', 'destination', 'buyer_contact', 'brand', 'style_name'], true)) {
+            $part = '(?:ADDRESS|TELEPHONE|PHONE|TEL|FAX|E-?MAIL(?: ADDRESS)?|ID|NAME|CONTACT|COUNTRY|CITY|ZIP|ATTN|PURCHASER|CARE LABEL|NUMBER & NAME)\s*:';
+
+            if (preg_match('/\bNAME\s*:\s*(.+?)(?=\s+'.$part.'|$)/u', $value, $m) === 1) {
+                $value = trim($m[1]);
+            } else {
+                $value = trim(preg_replace('/\s+'.$part.'.*$/u', '', $value) ?? $value);
+            }
+
+            if ($value === '' || preg_match('/^[A-Z][A-Za-z &#\/.-]{0,24}:/u', $value) === 1) {
+                return null;
+            }
+        }
+
+        return match ($key) {
+            // A style name is the garment's, never a company's.
+            'style_name', 'style_details' => preg_match('/\p{L}{2}/u', $value) === 1
+                && preg_match('/\b(LLC|LTD|LIMITED|INC|GMBH|CORP|BANK|BANKING|SOURCING|S\.A\.)\b/iu', $value) !== 1
+                ? $value : null,
+
+            // Store codes and "See Tech Pack" are not a brand.
+            'brand', 'product_category' => preg_match('/\p{L}{2}/u', $value) === 1
+                && preg_match('/^see\b/iu', $value) !== 1
+                ? $value : null,
+
+            'style_no' => in_array(mb_strtolower($value), self::NOT_A_STYLE, true) || mb_strlen($value) > 40
+                ? null : $value,
+
+            // 12GG, 7, 5/7GG, 1.5GG — a figure, and nothing else of substance.
+            'gauge' => preg_match('/^(\d{1,2}(?:[.\/-]\d{1,2})?)\s*(?:G{1,2}|GAUGE)?$/iu', $value, $m) === 1
+                ? $m[1].'GG' : null,
+
+            'transport_mode' => preg_match('/\b(sea|air|ocn|ocean|vessel|truck|road|rail|courier|express|seafreight|airfreight|see|luft|lkw|by sea|by air)\b/iu', $value) === 1
+                && mb_strlen($value) <= 30
+                ? $value : null,
+
+            'country_of_origin' => $this->country($value),
+
+            default => $value,
+        };
+    }
+
+    /** A country, from "BANGLADESH", "Bangladesh" or "BD TERMS OF PAYMENT…". */
+    private function country(string $value): ?string
+    {
+        if (mb_strlen($value) <= 30 && preg_match('/^[\p{L} .-]+$/u', $value) === 1 && mb_strlen($value) > 2) {
+            return $value;
+        }
+
+        // A code, then whatever the next label was: the code is the country.
+        if (preg_match('/^([A-Z]{2})\b/u', $value, $m) === 1 && isset(self::COUNTRIES[$m[1]])) {
+            $rest = trim(mb_substr($value, 2));
+
+            foreach (self::COUNTRIES as $name) {
+                if (str_starts_with(mb_strtoupper($rest), $name)) {
+                    return $name;
+                }
+            }
+
+            return self::COUNTRIES[$m[1]];
+        }
+
+        foreach (self::COUNTRIES as $name) {
+            if (str_starts_with(mb_strtoupper($value), $name)) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+    /**
+     * Whether a document writes 10/12/2026 for the tenth of December.
+     *
+     * Settled by the dates in it that can only be read one way: 13/08/2026 is
+     * day first, 07/13/2026 is month first. Where it never shows, it is left
+     * to the separator, as before.
+     *
+     * @param  array<int, array<string, mixed>>  $pages
+     */
+    private function dayFirstIn(array $pages): ?bool
+    {
+        $dayFirst = 0;
+        $monthFirst = 0;
+
+        foreach ($pages as $page) {
+            preg_match_all('/(?<!\d)(\d{1,2})\/(\d{1,2})\/(\d{4})(?!\d)/u', (string) ($page['full_page_text'] ?? ''), $m, PREG_SET_ORDER);
+
+            foreach ($m as $date) {
+                if ((int) $date[1] > 12 && (int) $date[2] <= 12) {
+                    $dayFirst++;
+                } elseif ((int) $date[2] > 12 && (int) $date[1] <= 12) {
+                    $monthFirst++;
+                }
+            }
+        }
+
+        if ($dayFirst === $monthFirst) {
+            return null;
+        }
+
+        return $dayFirst > $monthFirst;
+    }
+    /** The certificates the schedule's CRTFCTE column knows, as documents write them. */
+    private const CERTIFICATES = [
+        'GOTS' => 'GOTS', 'OCS' => 'OCS', 'GRS' => 'GRS', 'RCS' => 'RCS', 'RWS' => 'RWS', 'BCI' => 'BCI',
+        'FSC' => 'FSC', 'LENZING' => 'LENZING', 'OEKO-TEX' => 'OEKO-TEX', 'OEKO TEX' => 'OEKO-TEX', 'OEKOTEX' => 'OEKO-TEX',
+    ];
+
+    /**
+     * Certificates named anywhere in the document, joined as the sheet joins them.
+     *
+     * Only the codes in capitals and standing alone, and not a company
+     * register: CELIO's footer reads "RCS Bobigny 313 334 856", which is the
+     * French trade register, not the Recycled Claim Standard.
+     *
+     * @param  array<int, array<string, mixed>>  $pages
+     * @return array<string, array{value: string, confidence: float, page: int, label: string}>
+     */
+    private function certificatesIn(array $pages): array
+    {
+        $found = [];
+        $first = 0;
+
+        foreach ($pages as $page) {
+            $text = (string) ($page['full_page_text'] ?? '');
+
+            foreach (self::CERTIFICATES as $written => $code) {
+                $pattern = '/(?<![\p{L}\p{N}-])'.preg_quote($written, '/').'(?![\p{L}\p{N}-])(?!\s+[A-Z][a-z]+\s+\d)/u';
+
+                if (preg_match($pattern, $text) === 1 && ! in_array($code, $found, true)) {
+                    $found[] = $code;
+                    $first = $first ?: (int) ($page['page_number'] ?? 0);
+                }
+            }
+        }
+
+        if ($found === []) {
+            return [];
+        }
+
+        return ['certificate' => [
+            'value' => implode('+', $found),
+            'confidence' => self::FROM_PATTERN,
+            'page' => $first,
+            'label' => 'Named in the document',
+        ]];
     }
 }

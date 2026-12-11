@@ -40,6 +40,8 @@ class PreBooking extends BaseModel
         // What somebody declared the buyer would confirm. The orders actually
         // raised are counted separately, and the reports compare the two.
         'confirmed_qty',
+        // Minutes per piece; total_minutes is generated from it by the database.
+        'costing_minutes',
         'inspection_date', 'status', 'remarks', 'created_by',
     ];
 
@@ -48,6 +50,8 @@ class PreBooking extends BaseModel
         return [
             'booking_month' => 'date',
             'booking_qty' => 'decimal:2',
+            'costing_minutes' => 'decimal:2',
+            'total_minutes' => 'decimal:2',
             'confirmed_qty' => 'decimal:2',
             'balance_qty' => 'decimal:2',
             'inspection_date' => 'date',

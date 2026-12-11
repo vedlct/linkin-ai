@@ -119,6 +119,21 @@ class SampleCycleTest extends TestCase
         );
     }
 
+    public function test_a_sample_can_be_confirmed_or_sent_on_without_waiting_for_the_steps_between(): void
+    {
+        // Straight from the maker to the buyer — no stop at the merchandiser.
+        $sent = $this->openRound();
+        $this->handOver($sent, 'Designer')->assertOk();
+        $this->handOver($sent, 'Buyer')->assertOk()->assertJsonPath('data.custody', 'Buyer');
+
+        // Confirmed while still with the designer: the buyer said yes on a call.
+        $confirmed = $this->openRound();
+        $this->handOver($confirmed, 'Designer')->assertOk();
+        $this->decide($confirmed, 'Approved');
+
+        $this->assertSame('Approved', $this->show($confirmed)->json('data.status'));
+    }
+
     public function test_a_sample_cannot_be_handed_to_the_hands_already_holding_it(): void
     {
         $round = $this->openRound();

@@ -1,4 +1,4 @@
-// The ten roles the database defines. Adding one here without adding it in
+// The sixteen roles the database defines. Adding one here without adding it in
 // `roles` would let a user sign in and then be refused by every endpoint.
 export const userRoles = [
   "super_admin",
@@ -11,6 +11,13 @@ export const userRoles = [
   "commercial_user",
   "qc_user",
   "sourcing_user",
+  // The floors, the sample room and the planners — 059.
+  "production_user",
+  "knitting_user",
+  "linking_user",
+  "finishing_user",
+  "sample_user",
+  "planning_user",
 ] as const
 
 export type UserRole = (typeof userRoles)[number]
@@ -31,6 +38,7 @@ export const appModuleKeys = [
   "quality",
   "capacity",
   "production",
+  "schedule",
   "admin",
 ] as const
 

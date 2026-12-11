@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 import { roleLabels } from "@/lib/permissions"
 import { useAppDispatch } from "@/store/hooks"
 import { logout } from "@/features/auth/auth-slice"
+import { baseApi } from "@/services/base-api"
 import type { User } from "@/types/auth"
 
 type UserMenuProps = {
@@ -102,6 +103,8 @@ export function UserMenu({
           onClick={() => {
             setIsOpen(false)
             dispatch(logout())
+            // Nothing the last person read stays behind for the next one.
+            dispatch(baseApi.util.resetApiState())
             navigate("/login")
           }}
         >

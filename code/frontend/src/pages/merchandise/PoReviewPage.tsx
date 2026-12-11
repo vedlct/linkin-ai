@@ -64,6 +64,9 @@ const SECTION_TITLES: Record<PoFormSection, string> = {
   commercial: "Quantity and Price",
   delivery: "Delivery and Shipping",
   production: "Production",
+  // Not offered on a document being read: a buyer's PO does not carry the
+  // GM's schedule. The section is filled in on the order itself.
+  schedule: "Master Schedule",
   line: "Colours and Sizes",
 }
 
@@ -231,7 +234,7 @@ export function PoReviewPage() {
     }
 
     toast.success("Rejected.")
-    navigate("/merchandise/po-documents")
+    navigate("/merchandise/my-po?upload=1")
   }
 
   async function handleAddField() {
@@ -275,7 +278,7 @@ export function PoReviewPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" asChild>
-              <Link to="/merchandise/po-documents">
+              <Link to="/merchandise/my-po?upload=1">
                 <ArrowLeft data-icon="inline-start" />
                 Queue
               </Link>

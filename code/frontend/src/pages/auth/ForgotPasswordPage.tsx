@@ -37,6 +37,7 @@ export function ForgotPasswordPage() {
       <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-4">
         <input
           {...register("email", { required: true })}
+          required
           placeholder="team@linkin.ai"
           className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
         />

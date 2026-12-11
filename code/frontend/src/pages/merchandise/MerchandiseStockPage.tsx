@@ -11,6 +11,7 @@ import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { cn } from "@/lib/utils"
 import { useGetStockLotsQuery, type StockLotRow } from "@/services/linkin-api"
 import type { DataTableColumn } from "@/types/data-table"
+import { poNumbersOf } from "@/lib/po-search"
 
 import { dash, messageOf, shortDate } from "../budget/budget-format"
 import { qty } from "../sourcing/sourcing-format"
@@ -46,7 +47,7 @@ export function MerchandiseStockPage({ category }: { category: "Yarn" | "Accesso
 
       if (!query) return true
 
-      return [row.lot_no, row.material_code, row.material_name, row.supplier, row.composition]
+      return [row.lot_no, row.material_code, row.material_name, row.supplier, row.composition, ...poNumbersOf(row)]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
@@ -165,7 +166,7 @@ export function MerchandiseStockPage({ category }: { category: "Yarn" | "Accesso
         filters={["In stock", "Free to use", "Claimed", "Below reorder", "Everything"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by lot, code, name or supplier"
+        searchPlaceholder="Search by PO, lot, code, name or supplier"
         searchValue={search}
         onSearchChange={setSearch}
         compact

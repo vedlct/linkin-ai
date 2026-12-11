@@ -91,7 +91,7 @@ export function FloorIssueLogPage({ stage }: { stage: ProductionStage }) {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by issue, requisition or order"
+          searchPlaceholder="Search by PO, issue or requisition"
           emptyMessage="No issue matches that."
         />
       )}

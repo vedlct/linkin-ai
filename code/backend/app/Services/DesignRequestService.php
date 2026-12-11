@@ -5,7 +5,10 @@ namespace App\Services;
 use App\Exceptions\DomainRuleException;
 use App\Models\DesignConsumptionRequest;
 use App\Models\PurchaseOrder;
+use App\Models\Style;
 use App\Support\ActingContext;
+use App\Support\Notify;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -35,7 +38,7 @@ class DesignRequestService
      * already been approved, asking again means asking for a revision, and that
      * is a different method.
      */
-    public function raise(int $poId, ?string $remarks = null): DesignConsumptionRequest
+    public function raise(int $poId, ?string $remarks = null, bool $tell = true): DesignConsumptionRequest
     {
         $order = PurchaseOrder::query()->find($poId);
 
@@ -47,6 +50,16 @@ class DesignRequestService
             ->where('po_id', $poId)
             ->current()
             ->first();
+
+        $forStyle = $order->style_id === null ? null : $this->styleSheet((int) $order->style_id);
+
+        if ($existing === null && $forStyle !== null) {
+            throw new DomainRuleException(
+                "This order's style already has a consumption sheet ({$forStyle->state()}). The order uses it.",
+                'request_exists',
+                409
+            );
+        }
 
         if ($existing) {
             throw new DomainRuleException(
@@ -62,6 +75,8 @@ class DesignRequestService
         $request = new DesignConsumptionRequest;
         $request->fill([
             'po_id' => $poId,
+            'style_id' => $order->style_id,
+            'company_id' => $order->company_id,
             'revision_no' => 1,
             'is_current' => true,
             'status' => 'Draft',
@@ -71,7 +86,256 @@ class DesignRequestService
         ]);
         $request->save();
 
+        // Asked for while the order has not been handed to Design yet: hand it
+        // over, which tells Design. Otherwise tell Design here.
+        if ($this->statusOf($order) === 'CREATED' && $this->move($order, 'SENT_TO_DESIGN')) {
+            return $request->refresh();
+        }
+
+        if (! $tell) {
+            return $request->refresh();
+        }
+
+        Notify::role('design_user', 'Consumption sheet needed',
+            $this->nameOf($order).' needs its consumption sheet: what one garment takes, and the yarn count.',
+            '/design/request-consumption', (int) $order->po_id, 'warning');
+
         return $request->refresh();
+    }
+
+    /**
+     * Merchandising asks for a style's sheet as soon as the style is fixed —
+     * the order may come before it, with it, or after it. Every order of the
+     * style that has no sheet of its own uses this one.
+     */
+    public function raiseForStyle(int $styleId, ?string $remarks = null): DesignConsumptionRequest
+    {
+        $style = Style::query()->find($styleId);
+
+        if (! $style) {
+            throw new DomainRuleException('No such style.', 'not_found', 404);
+        }
+
+        $existing = $this->styleSheet($styleId);
+
+        if ($existing) {
+            throw new DomainRuleException(
+                $existing->status === 'Approved'
+                    ? 'This style already has an approved consumption sheet. Ask Design to revise it '
+                      .'rather than raising a second request.'
+                    : "A consumption sheet for this style is already {$existing->state()}.",
+                'request_exists',
+                409
+            );
+        }
+
+        $request = new DesignConsumptionRequest;
+        $request->fill([
+            'po_id' => null,
+            'style_id' => $styleId,
+            'company_id' => ActingContext::companyId(),
+            'revision_no' => 1,
+            'is_current' => true,
+            'status' => 'Draft',
+            'requested_by' => ActingContext::userId(),
+            'requested_at' => now(),
+            'remarks' => $remarks,
+        ]);
+        $request->save();
+
+        Notify::role('design_user', 'Consumption sheet needed',
+            'Style '.$style->style_no.' needs its consumption sheet: what one garment takes, and the yarn count.',
+            '/design/request-consumption', null, 'warning');
+
+        return $request->refresh();
+    }
+
+    /** The style's own current sheet — the one asked for without an order. */
+    public function styleSheet(int $styleId): ?DesignConsumptionRequest
+    {
+        return DesignConsumptionRequest::query()
+            ->whereNull('po_id')
+            ->where('style_id', $styleId)
+            ->current()
+            ->first();
+    }
+
+    /**
+     * The sheet an order goes by: its own, or else its style's.
+     */
+    public function sheetFor(PurchaseOrder $order): ?DesignConsumptionRequest
+    {
+        $own = DesignConsumptionRequest::query()->where('po_id', $order->getKey())->current()->first();
+
+        if ($own !== null || $order->style_id === null) {
+            return $own;
+        }
+
+        return $this->styleSheet((int) $order->style_id);
+    }
+
+    /**
+     * Each order's sheet, for a list of orders read at once: its own, or else
+     * its style's. Keyed by po_id; each value has request_id and status.
+     */
+    public static function sheetsFor(array $poIds): \Illuminate\Support\Collection
+    {
+        $poIds = array_values(array_unique(array_map('intval', $poIds)));
+
+        if ($poIds === []) {
+            return collect();
+        }
+
+        $own = DB::table('design_consumption_requests')
+            ->whereIn('po_id', $poIds)->where('is_current', 1)
+            ->get(['po_id', 'request_id', 'status'])->keyBy(fn ($r) => (int) $r->po_id);
+
+        $orders = DB::table('purchase_orders')->whereIn('po_id', $poIds)->whereNotNull('style_id')
+            ->get(['po_id', 'style_id', 'company_id']);
+
+        $styleSheets = DB::table('design_consumption_requests')
+            ->whereNull('po_id')->where('is_current', 1)
+            ->whereIn('style_id', $orders->pluck('style_id')->unique()->values())
+            ->get(['style_id', 'company_id', 'request_id', 'status']);
+
+        foreach ($orders as $order) {
+            if ($own->has((int) $order->po_id)) {
+                continue;
+            }
+
+            $sheet = $styleSheets->first(fn ($s) => (int) $s->style_id === (int) $order->style_id
+                && (int) $s->company_id === (int) $order->company_id);
+
+            if ($sheet !== null) {
+                $own[(int) $order->po_id] = (object) ['po_id' => (int) $order->po_id, 'request_id' => $sheet->request_id, 'status' => $sheet->status];
+            }
+        }
+
+        return $own;
+    }
+
+    /**
+     * The orders a sheet speaks for: an order sheet's one order, or every
+     * order of the style that has no sheet of its own.
+     *
+     * @return \Illuminate\Support\Collection<int, PurchaseOrder>
+     */
+    private function ordersOf(DesignConsumptionRequest $request): \Illuminate\Support\Collection
+    {
+        if (! $request->isForStyle()) {
+            $order = PurchaseOrder::query()->withoutCompanyScope()->find($request->po_id);
+
+            return $order ? collect([$order]) : collect();
+        }
+
+        return PurchaseOrder::query()->withoutCompanyScope()
+            ->where('company_id', $request->company_id)
+            ->where('style_id', $request->style_id)
+            ->whereNotIn('po_id', DB::table('design_consumption_requests')
+                ->whereNotNull('po_id')->where('is_current', 1)->select('po_id'))
+            ->get();
+    }
+
+    /** How a sheet is named in a message: the style, or the order. */
+    private function labelOf(DesignConsumptionRequest $request): string
+    {
+        if ($request->isForStyle()) {
+            return 'Style '.(DB::table('styles')->where('style_id', $request->style_id)->value('style_no') ?? '#'.$request->style_id);
+        }
+
+        $order = PurchaseOrder::query()->withoutCompanyScope()->find($request->po_id);
+
+        return $order ? $this->nameOf($order) : 'Order #'.$request->po_id;
+    }
+
+    /**
+     * Move the order on as the sheet moves on, when the workflow allows it.
+     * A move the workflow refuses — made by somebody whose step it is not —
+     * leaves the order where it is; the sheet's own state still stands.
+     */
+    private function move(PurchaseOrder $order, string $to): bool
+    {
+        try {
+            app(WorkflowService::class)->advance($order, $to, null);
+
+            return true;
+        } catch (DomainRuleException|QueryException) {
+            return false;
+        }
+    }
+
+    /**
+     * The Design block of the PO list, worked out from the sheet: the yarn and
+     * fabric the whole order takes, in kilograms, and how many trims.
+     *
+     * A line for one colour or one size is that colour's or size's quantity;
+     * a line for neither is the whole order's.
+     */
+    private function totalTheOrder(DesignConsumptionRequest $request): void
+    {
+        foreach ($this->ordersOf($request) as $order) {
+            $this->totalOne($request, (int) $order->po_id);
+        }
+    }
+
+    private function totalOne(DesignConsumptionRequest $request, int $poId): void
+    {
+        $order = DB::table('purchase_orders')->where('po_id', $poId)->first(['po_id', 'order_qty']);
+
+        if ($order === null) {
+            return;
+        }
+
+        $pieces = DB::table('po_items')->where('po_id', $order->po_id)->get(['colour_id', 'size_id', 'order_qty']);
+
+        $lines = DB::table('design_consumption_items as i')
+            ->join('materials as m', 'm.material_id', '=', 'i.material_id')
+            ->join('units_of_measure as u', 'u.uom_id', '=', 'i.uom_id')
+            ->where('i.request_id', $request->getKey())
+            ->get(['i.colour_id', 'i.size_id', 'i.gross_per_unit', 'm.material_category', 'u.uom_code']);
+
+        $toKg = ['KG' => 1.0, 'GM' => 0.001, 'LBS' => 0.45359237];
+        $totals = ['Yarn' => null, 'Fabric' => null, 'Accessory' => null];
+
+        foreach ($lines as $line) {
+            $qty = $pieces->isEmpty()
+                ? (float) $order->order_qty
+                : (float) $pieces
+                    ->filter(fn ($p) => ($line->colour_id === null || (int) $p->colour_id === (int) $line->colour_id)
+                        && ($line->size_id === null || (int) $p->size_id === (int) $line->size_id))
+                    ->sum('order_qty');
+
+            $amount = (float) $line->gross_per_unit * $qty;
+
+            if ($line->material_category === 'Yarn' || $line->material_category === 'Fabric') {
+                if (! isset($toKg[$line->uom_code])) {
+                    continue;
+                }
+                $amount *= $toKg[$line->uom_code];
+            } elseif ($line->material_category === 'Packaging') {
+                $line->material_category = 'Accessory';
+            }
+
+            $totals[$line->material_category] = ($totals[$line->material_category] ?? 0) + $amount;
+        }
+
+        DB::table('purchase_orders')->where('po_id', $order->po_id)->update(array_filter([
+            'total_yarn_kg' => $totals['Yarn'] === null ? null : round($totals['Yarn'], 3),
+            'total_fabric_kg' => $totals['Fabric'] === null ? null : round($totals['Fabric'], 3),
+            'total_accessories_qty' => $totals['Accessory'] === null ? null : round($totals['Accessory'], 3),
+        ], fn ($v) => $v !== null));
+    }
+
+    private function statusOf(PurchaseOrder $order): ?string
+    {
+        return DB::table('po_statuses')->where('status_id', $order->refresh()->status_id)->value('status_code');
+    }
+
+    private function nameOf(PurchaseOrder $order): string
+    {
+        $style = $order->style_id === null ? null : DB::table('styles')->where('style_id', $order->style_id)->value('style_no');
+
+        return $style ?: (string) $order->po_number;
     }
 
     /**
@@ -119,6 +383,7 @@ class DesignRequestService
                     'colour_id' => $line['colour_id'] ?? null,
                     'size_id' => $line['size_id'] ?? null,
                     'uom_id' => $line['uom_id'],
+                    'yarn_count' => isset($line['yarn_count']) && trim((string) $line['yarn_count']) !== '' ? trim((string) $line['yarn_count']) : null,
                     'consumption_per_unit' => $line['consumption_per_unit'],
                     'wastage_pct' => $line['wastage_pct'] ?? 0,
                     'remarks' => $line['remarks'] ?? null,
@@ -162,6 +427,35 @@ class DesignRequestService
             'rejection_reason' => null,
         ])->save();
 
+        $this->totalTheOrder($request);
+
+        // Handing the sheet over is what completes Design; the move tells the
+        // merchandiser. Where the order cannot move — it already has — they are
+        // told here.
+        if ($request->isForStyle()) {
+            foreach ($this->ordersOf($request) as $order) {
+                if ($this->statusOf($order) === 'SENT_TO_DESIGN') {
+                    $this->move($order, 'DESIGN_COMPLETED');
+                }
+            }
+
+            if ($request->requested_by) {
+                Notify::user($request->requested_by, 'Consumption sheet ready to approve',
+                    $this->labelOf($request).' has its consumption sheet from Design. Approve it and the yarn can be ordered.',
+                    '/merchandise/consumption', null, 'success');
+            }
+
+            return $request->refresh();
+        }
+
+        $order = PurchaseOrder::query()->withoutCompanyScope()->find($request->po_id);
+
+        if ($order && ! ($this->statusOf($order) === 'SENT_TO_DESIGN' && $this->move($order, 'DESIGN_COMPLETED'))) {
+            Notify::user($request->requested_by ?? $order->created_by, 'Consumption sheet ready to approve',
+                $this->nameOf($order).' has its consumption sheet from Design. Approve it and the order goes to Yarn.',
+                '/merchandise/consumption', (int) $order->po_id, 'success');
+        }
+
         return $request->refresh();
     }
 
@@ -186,6 +480,20 @@ class DesignRequestService
             'approved_at' => now(),
             'rejection_reason' => null,
         ])->save();
+
+        $this->totalTheOrder($request);
+
+        // The approved sheet is what Yarn buys against: the order goes to Yarn,
+        // and the move tells them.
+        foreach ($this->ordersOf($request) as $order) {
+            if ($this->statusOf($order) === 'DESIGN_COMPLETED') {
+                $this->move($order, 'SENT_TO_YARN');
+            }
+        }
+
+        Notify::role('design_user', 'Consumption sheet approved',
+            'The consumption sheet for '.$this->labelOf($request).' was approved.',
+            '/design/submitted-po-list', $request->po_id === null ? null : (int) $request->po_id, 'success');
 
         return $request->refresh();
     }
@@ -216,6 +524,10 @@ class DesignRequestService
             'status' => 'Rejected',
             'rejection_reason' => $reason,
         ])->save();
+
+        Notify::role('design_user', 'Consumption sheet sent back',
+            'The consumption sheet for '.$this->labelOf($request).' was sent back: '.$reason,
+            '/design/request-consumption', $request->po_id === null ? null : (int) $request->po_id, 'danger');
 
         return $request->refresh();
     }
@@ -252,6 +564,8 @@ class DesignRequestService
             $revision = new DesignConsumptionRequest;
             $revision->fill([
                 'po_id' => $request->po_id,
+                'style_id' => $request->style_id,
+                'company_id' => $request->company_id,
                 'revision_no' => (int) $request->revision_no + 1,
                 'is_current' => true,
                 'status' => 'Draft',
@@ -267,6 +581,7 @@ class DesignRequestService
                     'colour_id' => $item->colour_id,
                     'size_id' => $item->size_id,
                     'uom_id' => $item->uom_id,
+                    'yarn_count' => $item->yarn_count,
                     'consumption_per_unit' => $item->consumption_per_unit,
                     'wastage_pct' => $item->wastage_pct,
                     'remarks' => $item->remarks,

@@ -271,7 +271,7 @@ export function StoreRequisitionQueuePage() {
         filters={["Open", "Waiting on us", "Done", "All requests"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by request, order, buyer or floor"
+        searchPlaceholder="Search by PO, request, buyer or floor"
         searchValue={search}
         onSearchChange={setSearch}
         compact
@@ -422,6 +422,7 @@ function IssueForm({
               id="to_location_id"
               className={fieldClass}
               {...form.register("to_location_id", { required: true })}
+              required
             >
               {floors.map((floor) => (
                 <option key={floor.id} value={floor.id}>

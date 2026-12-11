@@ -312,7 +312,7 @@ export function StoreReceiptsPage({ mode = "receiving" }: { mode?: "receiving" |
         filters={["All deliveries", "To check", "Settled", "With rejections"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by delivery, challan, order or supplier"
+        searchPlaceholder="Search by PO, delivery, challan or supplier"
         searchValue={search}
         onSearchChange={setSearch}
         compact
@@ -486,7 +486,7 @@ function DeliveryForm({
             <label htmlFor="po_id" className="text-sm font-medium">
               Order
             </label>
-            <select id="po_id" className={fieldClass} {...form.register("po_id", { required: true })}>
+            <select id="po_id" className={fieldClass} required {...form.register("po_id", { required: true })}>
               <option value="">Choose an order</option>
               {orders.map((order) => (
                 <option key={order.id} value={order.id}>
@@ -504,6 +504,7 @@ function DeliveryForm({
               id="supplier_id"
               className={fieldClass}
               {...form.register("supplier_id", { required: true })}
+              required
             >
               <option value="">Choose a supplier</option>
               {suppliers.map((supplier) => (
@@ -522,6 +523,7 @@ function DeliveryForm({
               id="location_id"
               className={fieldClass}
               {...form.register("location_id", { required: true })}
+              required
             >
               <option value="">Choose a store</option>
               {locations.map((location) => (

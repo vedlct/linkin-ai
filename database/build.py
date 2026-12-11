@@ -35,7 +35,7 @@ DATABASE = "linkin_ai_erp"
 #: Move this forward every time the live server is upgraded, in the same commit.
 #: Left behind, the bundle repeats migrations the server already has and the
 #: import stops on the first CREATE TABLE — which is what it did.
-UPGRADE_BASELINE = "046_production_module.sql"
+UPGRADE_BASELINE = "094_consumption_by_style.sql"
 
 DEMO_MIGRATIONS = {
     "015_seed_demo_data.sql",

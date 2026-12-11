@@ -240,7 +240,7 @@ export function RequirementsPage() {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by material, style or order"
+          searchPlaceholder="Search by PO, material or style"
           emptyMessage="No requirement matches that."
         />
       )}

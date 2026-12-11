@@ -42,7 +42,7 @@ class Dates
     ];
 
     /** ISO, or null where the words are not a date this can be sure of. */
-    public static function toIso(string $text): ?string
+    public static function toIso(string $text, ?bool $dayFirst = null): ?string
     {
         $text = trim($text);
 
@@ -62,11 +62,11 @@ class Dates
             }
         }
 
-        return self::fromNumericParts($text);
+        return self::fromNumericParts($text, $dayFirst);
     }
 
     /** dd/mm/yyyy and mm/dd/yyyy and everything in between. */
-    private static function fromNumericParts(string $text): ?string
+    private static function fromNumericParts(string $text, ?bool $dayFirst = null): ?string
     {
         if (! preg_match('/^(\d{1,2})([.\/-])(\d{1,2})\2(\d{2,4})$/', $text, $m)) {
             return null;
@@ -91,7 +91,12 @@ class Dates
             // Genuinely ambiguous. The separator is the only evidence left, and
             // in these documents it is reliable: dots are European, slashes are
             // the American forms.
-            [$day, $month] = $separator === '.' ? [$first, $second] : [$second, $first];
+            //
+            // Unless the rest of the document has already said: BEAUMANOIR
+            // writes "13/08/2026" on the same page as "10/12/2026", and the
+            // first can only be day-first, so the second is the tenth of December.
+            $europe = $separator === '.' || ($dayFirst ?? false);
+            [$day, $month] = $europe ? [$first, $second] : [$second, $first];
         }
 
         if ($month < 1 || $month > 12 || $day < 1 || $day > 31) {

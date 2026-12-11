@@ -61,9 +61,17 @@ export function toApiError(error: unknown): ApiError {
       | undefined
 
     if (body?.error) {
+      // A validation refusal carries its reasons per field. "Some of what was
+      // sent could not be accepted" on its own leaves a person guessing which
+      // box; the first reasons say it.
+      const reasons = Object.values(body.error.details ?? {}).flat().slice(0, 3)
+
       return {
         code: body.error.code ?? "unknown",
-        message: body.error.message ?? "Something went wrong.",
+        message:
+          reasons.length > 0
+            ? `${body.error.message ?? "Some of what was sent could not be accepted."} ${reasons.join(" ")}`
+            : (body.error.message ?? "Something went wrong."),
         details: body.error.details,
         requestId: body.error.request_id,
       }

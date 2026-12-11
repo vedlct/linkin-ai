@@ -19,7 +19,7 @@
  * Demonstration data only: the schema ships a deliberately unusable placeholder
  * hash, so a fresh install has no way in until somebody chooses a password.
  */
-export const DEMO_PASSWORD = "Passw0rd!"
+export const DEMO_PASSWORD = "12345678"
 
 export type DemoAccount = {
   email: string
@@ -38,4 +38,29 @@ export const demoAccounts: DemoAccount[] = [
   { email: "commercial@linkin.ai", role: "Commercial" },
   { email: "qc@linkin.ai", role: "Quality" },
   { email: "sourcing@linkin.ai", role: "Sourcing" },
+]
+
+/**
+ * One account for each merchandiser the master schedule names after the dash
+ * in BYR NAME — ONLY- UZZAL is Uzzal's. Signed in, My PO shows each of them
+ * their own orders and nobody else's.
+ */
+export const merchandiserAccounts: DemoAccount[] = [
+  { email: "uzzal@linkin.ai", role: "Uzzal" },
+  { email: "nagliton@linkin.ai", role: "Nag Liton" },
+  { email: "fakrul@linkin.ai", role: "Fakrul" },
+  { email: "mahbub@linkin.ai", role: "Mahbub" },
+  { email: "shupnil@linkin.ai", role: "Shupnil" },
+  { email: "shazal@linkin.ai", role: "Shazal" },
+  { email: "mushfiq@linkin.ai", role: "Mushfiq" },
+  { email: "mahmud@linkin.ai", role: "Mahmud" },
+  { email: "farouk@linkin.ai", role: "Farouk" },
+  { email: "faisal@linkin.ai", role: "Faisal" },
+  { email: "atiq@linkin.ai", role: "Atiq" },
+  { email: "arnob@linkin.ai", role: "Arnob" },
+  { email: "zia@linkin.ai", role: "Zia" },
+  { email: "shafiq@linkin.ai", role: "Shafiq" },
+  { email: "rumon@linkin.ai", role: "Rumon" },
+  { email: "imtiaj@linkin.ai", role: "Imtiaj" },
+  { email: "mizan@linkin.ai", role: "Mizan" },
 ]

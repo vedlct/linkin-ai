@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\DomainRuleException;
 use App\Models\ProductionPlan;
+use App\Models\PurchaseOrder;
 use App\Models\ProductionProgress;
 use App\Models\ProductionStage;
 use App\Models\StoreIssue;
@@ -159,7 +160,7 @@ class ProductionController extends Controller
         ]);
 
         $page = ProductionProgress::query()
-            ->with(['stage:prod_stage_id,stage_code,stage_name'])
+            ->with(['stage:prod_stage_id,stage_code,stage_name', 'order:po_id,po_number'])
             ->when($filters['stage'] ?? null, fn ($q, $v) => $q->whereHas('stage', fn ($s) => $s->where('stage_code', $v)))
             ->when($filters['po_id'] ?? null, fn ($q, $v) => $q->where('po_id', $v))
             ->when($filters['plan_id'] ?? null, fn ($q, $v) => $q->where('plan_id', $v))
@@ -233,7 +234,11 @@ class ProductionController extends Controller
             'po_id' => $data['po_id'],
             'prod_stage_id' => $stageId,
             'plan_id' => $data['plan_id'] ?? null,
-            'unit_id' => $data['unit_id'] ?? null,
+            // A sheet that does not name the factory is the order's factory's.
+            // Left empty, the day's output would be missing from the BWSL / DISL
+            // production summary, which reads output by unit.
+            'unit_id' => $data['unit_id']
+                ?? PurchaseOrder::query()->withoutGlobalScopes()->whereKey($data['po_id'])->value('production_unit_id'),
             'production_date' => $data['production_date'],
             'shift' => $shift,
             'produced_qty' => $produced,
@@ -247,7 +252,7 @@ class ProductionController extends Controller
             'recorded_by' => ActingContext::user()?->getKey(),
         ]);
 
-        return ApiResponse::created($this->progressOf($progress->fresh(['stage'])));
+        return ApiResponse::created($this->progressOf($progress->fresh(['stage', 'order'])));
     }
 
     /**
@@ -284,7 +289,7 @@ class ProductionController extends Controller
 
         $progress->fill($data)->save();
 
-        return ApiResponse::ok($this->progressOf($progress->fresh(['stage'])));
+        return ApiResponse::ok($this->progressOf($progress->fresh(['stage', 'order'])));
     }
 
     // ------------------------------------------- what the floor asked the store for
@@ -459,6 +464,7 @@ class ProductionController extends Controller
         return [
             'progress_id' => $p->progress_id,
             'po_id' => $p->po_id,
+            'po_number' => $p->order?->po_number,
             'plan_id' => $p->plan_id,
             'stage' => $p->stage?->stage_code,
             'production_date' => optional($p->production_date)->toDateString(),

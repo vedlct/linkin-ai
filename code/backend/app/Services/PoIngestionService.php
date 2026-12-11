@@ -68,6 +68,12 @@ class PoIngestionService
             // The same file, sent twice — which happens whenever a buyer resends
             // a mail. Hand back what was made of it the first time rather than
             // making a second order from it.
+            $again = $this->readAgainUntouched($stored['file'], $buyerId);
+
+            if ($again !== null) {
+                return $again;
+            }
+
             return [
                 'file' => $stored['file'],
                 'staging' => $stored['file']->staging()->latest('staging_id')->first(),
@@ -76,6 +82,53 @@ class PoIngestionService
         }
 
         return $this->read($stored['file']);
+    }
+
+    /**
+     * The same file sent again, read again from what the reading service
+     * returned the first time — no second trip to the service.
+     *
+     * The reader gets better; a PO sent again should be read as well as a new
+     * one is, not shown as it was read months ago. Only where nobody has
+     * touched that first reading: one somebody has corrected, reviewed or
+     * confirmed is theirs, and is shown as they left it.
+     *
+     * @return array{file: SourceFile, staging: ?PoStaging, warnings: array<int, string>}|null
+     */
+    private function readAgainUntouched(SourceFile $file, ?int $buyerId = null): ?array
+    {
+        $staging = $file->staging()->latest('staging_id')->first();
+        $pages = json_decode((string) $file->ocr_tables, true);
+
+        if ($staging === null || ! is_array($pages) || $pages === []) {
+            return null;
+        }
+
+        $touched = $staging->isConfirmed()
+            || ! in_array($staging->review_status, ['Pending', 'Needs Attention'], true)
+            || $staging->reviewed_by !== null
+            || $staging->values()->whereNotNull('final_value')->exists();
+
+        if ($touched) {
+            return null;
+        }
+
+        // The values and the lines go with it — the database cascades them.
+        $staging->delete();
+
+        // The buyer is recognised again too, unless this upload named one: the
+        // first reading's guess is stored on the file, and was the reader's.
+        $file->forceFill(['buyer_id' => $buyerId])->save();
+
+        $result = $this->stage($file, [
+            'page_count' => (int) ($file->ocr_page_count ?: count($pages)),
+            'token_limit_exceeded' => false,
+            'pages' => $pages,
+        ]);
+
+        $result['warnings'][] = 'This file has been uploaded before. It was read again with the latest reader.';
+
+        return $result;
     }
 
     /**
@@ -582,56 +635,87 @@ class PoIngestionService
      * we file it under, and a buyer that sells three labels is recognised by any
      * of them.
      *
-     * A document names its buyer many times, so a single mention is weak evidence
-     * and the most-mentioned name wins. Short names are matched on a word
-     * boundary: "H&M" inside "SHOP H&MART" is not H&M, and a two-letter code
-     * matches almost anything.
+     * A document names its buyer many times, so each mention counts and the
+     * buyer with the most evidence wins — added up over everything that names
+     * them, so MGF (Victoria's Secret), named as MGF and as PINK, beats plain
+     * MGF, named only as MGF. Short names are matched on a word boundary:
+     * "H&M" inside "SHOP H&MART" is not H&M, and a two-letter code matches
+     * almost anything.
+     *
+     * The buyer's own name counts three times a brand. Brands are often plain
+     * words — BESTSELLER sells ONLY and OBJECT — and "only the French courts"
+     * in KARIBAN's terms, or "Object: Material certificate" in a GMS order, is
+     * not BESTSELLER. A brand that is a single plain word is taken only where
+     * the document prints it as a brand is printed, in capitals.
+     *
+     * A name written as initials — GMS — is also found spelled out: "Global
+     * Management Services Ltd." is what GMS puts at the top of its orders.
      *
      * @param  array<string, string>  $read  fields the extractor already found
      */
     private function recogniseBuyer(string $text, array $read = []): ?Buyer
     {
         $haystack = mb_strtolower($text);
-        $best = null;
-        $bestScore = 0;
+        $brand = mb_strtolower(trim((string) ($read['brand'] ?? '')));
 
-        $consider = function (Buyer $buyer, string $needle, int $weight) use ($haystack, &$best, &$bestScore) {
+        $count = function (string $needle) use ($haystack): int {
             $needle = mb_strtolower(trim($needle));
 
             if (mb_strlen($needle) < 3) {
-                return;
+                return 0;
             }
 
-            $count = mb_strlen($needle) >= 6
+            return mb_strlen($needle) >= 6
                 ? substr_count($haystack, $needle)
                 // Short enough to appear inside another word by accident.
-                : preg_match_all('/\b'.preg_quote($needle, '/').'\b/u', $haystack);
-
-            $score = $count * $weight;
-
-            if ($score > $bestScore) {
-                $best = $buyer;
-                $bestScore = $score;
-            }
+                : (int) preg_match_all('/(?<![\p{L}\p{N}])'.preg_quote($needle, '/').'(?![\p{L}\p{N}])/u', $haystack);
         };
 
-        // The brand the extractor read, where it read one. It is the strongest
-        // evidence in the document: a brand line says "Brand: CELIO" and means it.
-        $brand = trim((string) ($read['brand'] ?? ''));
+        $best = null;
+        $bestScore = 0;
 
         foreach (Buyer::query()->where('status', 'active')->get() as $buyer) {
-            foreach (array_filter([$buyer->buyer_name, $buyer->buyer_code]) as $needle) {
-                $consider($buyer, $needle, 1);
+            $score = 0;
+
+            // The name, the code, and each part of a name like "GMS / P&C" or
+            // "MGF (Victoria's Secret)".
+            $names = [$buyer->buyer_name, $buyer->buyer_code];
+
+            foreach (preg_split('/[\/()]+/u', (string) $buyer->buyer_name) ?: [] as $part) {
+                $names[] = $part;
+            }
+
+            foreach (array_unique(array_filter(array_map('trim', $names))) as $name) {
+                $score += 3 * $count($name);
+
+                // Initials, spelled out in the document: GMS as Global Management Services.
+                if (preg_match('/^[A-Z]{2,5}$/', $name)) {
+                    $spelled = implode('\s+', array_map(fn ($letter) => $letter.'[a-z]+', str_split($name)));
+                    $score += 3 * (int) preg_match_all('/'.$spelled.'/u', $text);
+                }
             }
 
             foreach (BuyerBrand::query()->where('buyer_id', $buyer->buyer_id)->get() as $label) {
                 foreach (array_filter([$label->brand_name, $label->brand_code]) as $needle) {
+                    $needle = trim($needle);
+
                     // A brand named in the document's own brand field is worth
                     // more than the same word appearing in an address.
-                    $weight = $brand !== '' && mb_strtolower($brand) === mb_strtolower(trim($needle)) ? 10 : 1;
+                    if ($brand !== '' && $brand === mb_strtolower($needle)) {
+                        $score += 10;
 
-                    $consider($buyer, $needle, $weight);
+                        continue;
+                    }
+
+                    $score += preg_match('/^\p{L}+$/u', $needle)
+                        ? (int) preg_match_all('/(?<![\p{L}\p{N}])'.preg_quote(mb_strtoupper($needle), '/').'(?![\p{L}\p{N}])/u', $text)
+                        : $count($needle);
                 }
+            }
+
+            if ($score > $bestScore) {
+                $best = $buyer;
+                $bestScore = $score;
             }
         }
 
@@ -778,13 +862,25 @@ class PoIngestionService
      */
     private function currency(?string $value, string $text): ?string
     {
+        // Only a currency the books hold: an order priced in one we have no row
+        // for would fail to save at all, and the whole reading would be lost.
+        // BESTSELLER's sample orders are priced in DKK.
+        $known = DB::table('currencies')->pluck('currency_code')
+            ->map(fn ($code) => preg_quote(strtoupper((string) $code), '/'))
+            ->all();
+
+        if ($known === []) {
+            return null;
+        }
+
+        $pattern = '/\b('.implode('|', $known).')\b/';
         $candidate = strtoupper(trim((string) $value));
 
-        if (preg_match('/\b(USD|EUR|GBP|BDT|CHF|SEK|DKK)\b/', $candidate, $m)) {
+        if (preg_match($pattern, $candidate, $m)) {
             return $m[1];
         }
 
-        if ($text !== '' && preg_match('/\b(USD|EUR|GBP|BDT|CHF|SEK|DKK)\b/', $text, $m)) {
+        if ($text !== '' && preg_match($pattern, $text, $m)) {
             return $m[1];
         }
 

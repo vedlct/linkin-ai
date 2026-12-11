@@ -51,6 +51,9 @@ export const baseApi = createApi({
     // paperwork then hangs off.
     "Shipment",
     "Masters",
+    // The client's planning workbook, served as the workbook. Its own tag
+    // because a cell changed on one month sheet leaves the other twelve alone.
+    "MasterSchedule",
     "Design",
     "Stock",
     "Notifications",

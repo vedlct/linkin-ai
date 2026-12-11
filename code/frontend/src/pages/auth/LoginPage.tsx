@@ -7,7 +7,8 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { setSession } from "@/features/auth/auth-slice"
 import { getDefaultRoute } from "@/lib/permissions"
-import { DEMO_PASSWORD, demoAccounts } from "@/lib/demo-accounts"
+import { DEMO_PASSWORD, demoAccounts, merchandiserAccounts, type DemoAccount } from "@/lib/demo-accounts"
+import { baseApi } from "@/services/base-api"
 import { useLoginMutation } from "@/services/linkin-api"
 import { useAppDispatch } from "@/store/hooks"
 import type { LoginPayload } from "@/types/auth"
@@ -19,14 +20,17 @@ export function LoginPage() {
   const [login, { isLoading }] = useLoginMutation()
   const { register, handleSubmit, setValue } = useForm<LoginPayload>({
     defaultValues: {
-      email: "admin@linkin.ai",
-      password: "password123",
+      email: "",
+      password: "",
     },
   })
 
   const onSubmit = async (values: LoginPayload) => {
     try {
       const session = await login(values).unwrap()
+      // Whoever was signed in here before — their orders, their alerts, who
+      // the server said they were — is not this person's.
+      dispatch(baseApi.util.resetApiState())
       dispatch(setSession(session))
       toast.success(`Welcome back, ${session.user.name}`)
       navigate(
@@ -73,6 +77,7 @@ export function LoginPage() {
             <input
               id="email"
               {...register("email", { required: true })}
+              required
               type="email"
               autoComplete="username"
               inputMode="email"
@@ -89,6 +94,7 @@ export function LoginPage() {
                 id="password"
                 type={isPasswordVisible ? "text" : "password"}
                 {...register("password", { required: true })}
+                required
                 autoComplete="current-password"
                 spellCheck={false}
                 className="w-full rounded-2xl border border-input bg-background px-4 py-3 pr-12 text-sm outline-none transition focus:border-ring"
@@ -121,28 +127,40 @@ export function LoginPage() {
             Forgot password?
           </Link>
           <span className="text-muted-foreground">
-            {demoAccounts.length} demo accounts
+            {demoAccounts.length + merchandiserAccounts.length} accounts
           </span>
         </div>
-        <div className="mt-6 rounded-[1.5rem] bg-secondary/60 p-4 text-xs leading-6 text-muted-foreground">
-          <p className="font-medium text-foreground">Demo accounts</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {demoAccounts.map((account) => (
-              <button
-                key={account.email}
-                type="button"
-                title={account.role}
-                className="rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs transition hover:border-primary/40 hover:text-foreground"
-                onClick={() => {
-                  setValue("email", account.email, { shouldDirty: true })
-                  setValue("password", DEMO_PASSWORD, { shouldDirty: true })
-                }}
-              >
-                {account.role}
-              </button>
-            ))}
-          </div>
-          <p className="mt-3">
+        <div className="mt-6 space-y-4 rounded-[1.5rem] bg-secondary/60 p-4 text-xs leading-6 text-muted-foreground">
+          <p className="text-foreground">Click a name to sign in as them.</p>
+          {(
+            [
+              ["Departments", demoAccounts],
+              ["Merchandisers", merchandiserAccounts],
+            ] as [string, DemoAccount[]][]
+          ).map(([group, accounts]) => (
+            <div key={group}>
+              <p className="font-medium text-foreground">{group}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {accounts.map((account) => (
+                  <button
+                    key={account.email}
+                    type="button"
+                    title={`Sign in as ${account.email}`}
+                    disabled={isLoading}
+                    className="rounded-full border border-border/70 bg-background px-3 py-1.5 text-xs transition hover:border-primary/40 hover:text-foreground disabled:opacity-50"
+                    onClick={() => {
+                      setValue("email", account.email, { shouldDirty: true })
+                      setValue("password", DEMO_PASSWORD, { shouldDirty: true })
+                      void onSubmit({ email: account.email, password: DEMO_PASSWORD })
+                    }}
+                  >
+                    {account.role}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+          <p>
             {/* Read from the same constant the buttons fill in with, so the
                 printed password cannot drift from the one that works. */}
             Password: <span className="font-medium text-foreground">{DEMO_PASSWORD}</span>

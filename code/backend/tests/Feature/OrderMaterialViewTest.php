@@ -198,7 +198,10 @@ class OrderMaterialViewTest extends TestCase
             'ordered_qty' => 1000,
             'unit_price' => 5,
             'currency_code' => 'USD',
-            'ordered_at' => now(),
+            // Before every arrival date these tests use: the database checks
+            // that a delivery is expected after its order, and "now" stopped
+            // being before 1 October on 1 October.
+            'ordered_at' => '2026-09-01 09:00:00',
             'expected_arrival' => $expectedArrival,
             'status' => 'Ordered',
             'created_at' => now(),

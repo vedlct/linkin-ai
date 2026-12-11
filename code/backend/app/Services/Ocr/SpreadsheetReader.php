@@ -36,10 +36,29 @@ class SpreadsheetReader
         $zip = new ZipArchive;
 
         if ($zip->open($absolutePath) !== true) {
-            throw new DomainRuleException(
-                'That spreadsheet could not be opened. If it is an old .xls, save it as .xlsx and upload it again.',
-                'spreadsheet_unreadable',
-            );
+            // Not an .xlsx: a CSV is a table in plain text, and is read as one.
+            $grid = $this->csvGrid($absolutePath);
+
+            if ($grid === null) {
+                throw new DomainRuleException(
+                    'That spreadsheet could not be opened. If it is an old .xls, save it as .xlsx and upload it again.',
+                    'spreadsheet_unreadable',
+                );
+            }
+
+            if ($grid === []) {
+                throw new DomainRuleException('That spreadsheet is empty.', 'spreadsheet_empty');
+            }
+
+            return [
+                'page_count' => 1,
+                'token_limit_exceeded' => false,
+                'pages' => [[
+                    'page_number' => 1,
+                    'full_page_text' => $this->asText($grid),
+                    'region_text' => [$this->asOtsl($grid)],
+                ]],
+            ];
         }
 
         try {
@@ -222,6 +241,54 @@ class SpreadsheetReader
         }
 
         return $grid;
+    }
+
+    /**
+     * A CSV file as a grid: the same shape a sheet of an .xlsx makes.
+     *
+     * Null when the file is not text — an old binary .xls, say — so the caller
+     * can say what to do instead. The separator is whichever of comma,
+     * semicolon or tab the first line uses most: exports from European
+     * systems write semicolons.
+     *
+     * @return array<int, array<int, string>>|null
+     */
+    private function csvGrid(string $absolutePath): ?array
+    {
+        $text = @file_get_contents($absolutePath);
+
+        if ($text === false || str_contains($text, "\0")) {
+            return null;
+        }
+
+        // A byte-order mark, and Windows line ends, are not part of any cell.
+        $text = preg_replace('/^\xEF\xBB\xBF/', '', $text);
+        $text = str_replace("\r\n", "\n", $text);
+
+        if (! mb_check_encoding($text, 'UTF-8')) {
+            $text = mb_convert_encoding($text, 'UTF-8', 'Windows-1252');
+        }
+
+        $first = strtok($text, "\n") ?: '';
+        $separator = collect([',', ';', "\t"])->sortByDesc(fn ($s) => substr_count($first, $s))->first();
+
+        $rows = [];
+        $widest = 0;
+
+        foreach (preg_split('/\n/', $text) as $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+
+            $cells = array_map(fn ($cell) => trim((string) $cell), str_getcsv($line, $separator));
+            $rows[] = $cells;
+            $widest = max($widest, count($cells));
+        }
+
+        return array_values(array_filter(
+            array_map(fn ($cells) => array_pad($cells, $widest, ''), $rows),
+            fn ($cells) => implode('', $cells) !== ''
+        ));
     }
 
     /** "AB12" -> column 27, zero-based. */

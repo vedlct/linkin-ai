@@ -49,39 +49,55 @@ class OrderMaterialViewService
         $receipts = $this->latestAccessoryReceipts($poIds);
         $storeInspections = $this->latestStoreInspections($poIds);
 
-        $blank = ['received' => 0.0, 'issued' => 0.0, 'balance' => 0.0];
+        // What each department has written by hand, for the orders its own
+        // transactions say nothing about.
+        $kept = app(DepartmentProgressService::class)->forOrders($poIds);
 
         $out = [];
 
         foreach ($poIds as $poId) {
-            $yarnStock = $stock[$poId]['Yarn'] ?? $blank;
-            $storeStock = $stock[$poId]['Accessory'] ?? $blank;
+            $hand = $kept[$poId] ?? null;
+            $yarnStock = $stock[$poId]['Yarn'] ?? $this->byHand($hand?->yarn_received_kg, $hand?->yarn_issued_kg);
+            $storeStock = $stock[$poId]['Accessory'] ?? $this->byHand($hand?->store_received_qty, $hand?->store_issued_qty);
 
             $out[$poId] = [
                 'po_id' => $poId,
                 'yarn' => [
-                    'supplier' => $yarnOrders[$poId]->supplier ?? null,
-                    'eta' => $yarnOrders[$poId]->expected_arrival ?? null,
+                    'supplier' => $yarnOrders[$poId]->supplier ?? $hand?->yarn_supplier,
+                    'eta' => $yarnOrders[$poId]->expected_arrival ?? $hand?->yarn_eta,
                     'order_status' => $yarnOrders[$poId]->status ?? null,
-                    'inspection_status' => $yarnInspections[$poId]->verdict ?? null,
-                    'inspection_date' => $yarnInspections[$poId]->inspected_at ?? null,
+                    'inspection_status' => $yarnInspections[$poId]->verdict ?? $hand?->yarn_inspection_status,
+                    'inspection_date' => $yarnInspections[$poId]->inspected_at ?? $hand?->yarn_inspection_date,
                     'received_qty' => $yarnStock['received'],
                     'issued_qty' => $yarnStock['issued'],
                     'stock_balance' => $yarnStock['balance'],
+                    'remarks' => $hand?->yarn_remarks,
+                    'updated_at' => $hand?->yarn_updated_at,
                 ],
                 'accessories' => [
-                    'supplier' => $receipts[$poId]->supplier ?? null,
-                    'eta' => $receipts[$poId]->receive_date ?? null,
-                    'inspection_status' => $storeInspections[$poId]->inspection_status ?? null,
-                    'inspection_date' => $storeInspections[$poId]->inspected_at ?? null,
+                    'supplier' => $receipts[$poId]->supplier ?? $hand?->store_supplier,
+                    'eta' => $receipts[$poId]->receive_date ?? $hand?->store_eta,
+                    'inspection_status' => $storeInspections[$poId]->inspection_status ?? $hand?->store_inspection_status,
+                    'inspection_date' => $storeInspections[$poId]->inspected_at ?? $hand?->store_inspection_date,
                     'received_qty' => $storeStock['received'],
                     'issued_qty' => $storeStock['issued'],
                     'stock_balance' => $storeStock['balance'],
+                    'remarks' => $hand?->store_remarks,
+                    'updated_at' => $hand?->store_updated_at,
                 ],
             ];
         }
 
         return $out;
+    }
+
+    /** @return array{received: float, issued: float, balance: float} */
+    private function byHand(mixed $received, mixed $issued): array
+    {
+        $received = (float) ($received ?? 0);
+        $issued = (float) ($issued ?? 0);
+
+        return ['received' => $received, 'issued' => $issued, 'balance' => round($received - $issued, 3)];
     }
 
     /**

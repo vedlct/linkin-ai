@@ -219,7 +219,7 @@ export function PiApprovalsPage() {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by invoice, supplier or reference"
+          searchPlaceholder="Search by PO, invoice, supplier or reference"
           emptyMessage="No invoice matches that."
         />
       )}

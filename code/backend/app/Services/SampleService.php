@@ -63,6 +63,19 @@ class SampleService
         array $board = [],
         ?int $phaseId = null,
     ): array {
+        // A style belongs to the buyer it was designed for. A round opened under
+        // one buyer for another buyer's style files the sample, its feedback and
+        // the approval the bulk order waits on under the wrong buyer — and the
+        // round is numbered before anything else is checked, so ask first.
+        $styleBuyer = \Illuminate\Support\Facades\DB::table('styles')->where('style_id', $styleId)->value('buyer_id');
+
+        if ($styleBuyer !== null && (int) $styleBuyer !== $buyerId) {
+            throw new DomainRuleException(
+                'That style belongs to another buyer. Choose one of this buyer\'s styles.',
+                'style_not_of_buyer'
+            );
+        }
+
         // Not wrapped in DB::transaction(): sp_open_sample_round commits its
         // own, and MySQL does not nest transactions. The procedure is already
         // atomic — the round is either numbered and written or it is not. The

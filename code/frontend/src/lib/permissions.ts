@@ -1,5 +1,7 @@
 import {
   Banknote,
+  BookOpen,
+  FileText,
   BarChart3,
   Boxes,
   Cable,
@@ -20,7 +22,6 @@ import {
   Factory,
   Shirt,
   List,
-  ScanText,
   Palette,
   ScanSearch,
   Settings,
@@ -31,9 +32,16 @@ import {
   UserCog,
   Wallet,
   Warehouse,
+  Workflow,
+  Scissors,
+  Droplets,
+  Paperclip,
+  Target,
+  Timer,
+  PenLine,
 } from "lucide-react"
 
-import type { AppModuleKey, UserRole } from "@/types/auth"
+import { userRoles, type AppModuleKey, type UserRole } from "@/types/auth"
 import type { NavigationChildItem, NavigationItem } from "@/types/navigation"
 
 export const roleLabels: Record<UserRole, string> = {
@@ -47,6 +55,12 @@ export const roleLabels: Record<UserRole, string> = {
   commercial_user: "Commercial User",
   qc_user: "QC User",
   sourcing_user: "Sourcing User",
+  production_user: "Production Manager",
+  knitting_user: "Knitting In-charge",
+  linking_user: "Linking In-charge",
+  finishing_user: "Finishing In-charge",
+  sample_user: "Sample Room User",
+  planning_user: "Planning User",
 }
 
 export const dashboardNavigation: NavigationItem[] = [
@@ -62,8 +76,25 @@ export const dashboardNavigation: NavigationItem[] = [
       "yarn_user",
       "store_user",
       "management_user",
+      "production_user",
+      "knitting_user",
+      "linking_user",
+      "finishing_user",
+      "sample_user",
+      "planning_user",
     ],
     children: [{ label: "Overview", to: "/dashboard", icon: Gauge }],
+  },
+  {
+    // The GM's workbook, which the factory runs on, as the spreadsheet. Everyone
+    // reads it; the GM and the administrator keep it.
+    label: "Master Schedule",
+    to: "/master-schedule",
+    icon: CalendarDays,
+    module: "schedule",
+    // Every role: the server decides from the schedule module who reads it —
+    // except the yarn and design portals, which getNavigationForUser keeps it from.
+    allowedRoles: [...userRoles],
   },
   {
     // The architecture gives the Sample module its own base route and its own
@@ -72,7 +103,7 @@ export const dashboardNavigation: NavigationItem[] = [
     to: "/sample/dashboard",
     icon: Layers3,
     module: "sample",
-    allowedRoles: ["super_admin", "merchandising_user", "design_user"],
+    allowedRoles: ["super_admin", "merchandising_user", "design_user", "sample_user"],
     children: [
       { label: "Dashboard", to: "/sample/dashboard", icon: Gauge },
       { label: "Sample Rounds", to: "/sample/rounds", icon: Layers3 },
@@ -89,10 +120,8 @@ export const dashboardNavigation: NavigationItem[] = [
     children: [
       { label: "Dashboard", to: "/merchandise/dashboard", icon: Gauge },
       { label: "PO List", to: "/merchandise", icon: List },
-      { label: "Read a Buyer PO", to: "/merchandise/po-documents", icon: ScanText },
-      // Buyers, suppliers, styles and materials. Everything else points at
-      // them, so nothing can be recorded until they exist.
-      { label: "Master Data", to: "/merchandise/masters", icon: Boxes },
+      { label: "Consumption Sheets", to: "/merchandise/consumption", icon: ClipboardList },
+      { label: "Yarn PI", to: "/merchandise/yarn-pi", icon: Cable },
       { label: "Pre-booking", to: "/merchandise/pre-booking", icon: Layers3 },
       { label: "Sourcing", to: "/merchandise/sourcing", icon: ShoppingBag },
       { label: "Supplier", to: "/merchandise/supplier", icon: ShoppingBag },
@@ -112,10 +141,34 @@ export const dashboardNavigation: NavigationItem[] = [
       },
       { label: "Shipment", to: "/merchandise/shipment", icon: Truck },
       { label: "Report", to: "/merchandise/report", icon: BarChart3 },
-      // Still scaffolding: a page of headings describing settings that do not
-      // exist yet. Greyed out rather than removed, because the client's screens
-      // table names it and its absence would read as an oversight.
-      { label: "Settings", to: "/merchandise/settings", icon: Settings, comingSoon: true },
+      // Where the things everything else points at are set up. Buyers and
+      // styles have a screen each, because "add a buyer" should be one item in
+      // the menu rather than a tab on a page called master data; the tabbed
+      // page stays for anyone who wants all four in front of them at once.
+      //
+      // Suppliers and materials are not here: they belong to sourcing, and are
+      // under that section's Settings for the same reason the server checks the
+      // sourcing module before it will add one.
+      {
+        // Buyers, styles and the rest of the lists an order is built from.
+        label: "Master Data",
+        to: "/settings",
+        icon: Settings,
+        children: [
+          { label: "Buyers", to: "/settings/buyers", icon: Handshake },
+          { label: "Styles", to: "/settings/styles", icon: Shirt },
+          { label: "All Master Data", to: "/merchandise/masters", icon: Boxes },
+          // Still scaffolding: a page of headings describing preferences that
+          // do not exist yet. Greyed out rather than removed, because the
+          // client's screens table names it.
+          {
+            label: "Preferences",
+            to: "/merchandise/settings",
+            icon: Cog,
+            comingSoon: true,
+          },
+        ],
+      },
     ],
   },
   {
@@ -129,6 +182,7 @@ export const dashboardNavigation: NavigationItem[] = [
       // whose move it is: everything, Design's queue, and the ones handed back
       // to merchandising.
       { label: "Dashboard", to: "/design/dashboard", icon: Gauge },
+      { label: "PO List", to: "/design/po-list", icon: List },
       {
         label: "Consumption Required",
         to: "/design/request-consumption",
@@ -146,22 +200,19 @@ export const dashboardNavigation: NavigationItem[] = [
   },
   {
     label: "Yarn",
-    to: "/yarn/dashboard",
+    to: "/yarn/pis",
     icon: Cable,
     module: "yarn",
     allowedRoles: ["super_admin", "yarn_user"],
-    // In the order the work happens: ask, buy, receive, inspect, get the shade
-    // approved, and only then send it up.
+    // The yarn controller's part of the yarn workflow, in the order the yarn
+    // moves: the merchandiser's PI is recorded, the lot received, QC's result
+    // confirmed, and the inventory read.
     children: [
-      { label: "Dashboard", to: "/yarn/dashboard", icon: Gauge },
-      { label: "Requisition", to: "/yarn/requisition", icon: CheckCircle },
-      { label: "PO List", to: "/yarn/po-list", icon: List },
+      { label: "PI Handovers", to: "/yarn/pis", icon: FileText },
       { label: "Receive Yarn", to: "/yarn/receipt", icon: Truck },
-      { label: "Inspection", to: "/yarn/inspection", icon: FileSearch },
-      { label: "Swatch Card", to: "/yarn/swatch-card", icon: CheckCircle },
-      { label: "Report", to: "/yarn/report", icon: BarChart3 },
-      { label: "Inventory", to: "/yarn/inventory", icon: Boxes },
-      { label: "Issue to Floor", to: "/yarn/issue-to-knitting", icon: Truck },
+      { label: "QC Confirmation", to: "/yarn/inspection", icon: ClipboardCheck },
+      { label: "Yarn Inventory", to: "/yarn/inventory", icon: BookOpen },
+      { label: "Swatch Card", to: "/yarn/swatch-card", icon: Palette },
     ],
   },
   {
@@ -198,6 +249,17 @@ export const dashboardNavigation: NavigationItem[] = [
       // requirement comes before the invoice in the menu as well as in the work.
       { label: "Requirements", to: "/sourcing/requirements", icon: Boxes },
       { label: "Performa Invoices", to: "/sourcing/invoices", icon: FileSearch },
+      // The two masters sourcing owns, a screen each. See the note on the
+      // merchandise section's Settings.
+      {
+        label: "Master Data",
+        to: "/sourcing/settings",
+        icon: Settings,
+        children: [
+          { label: "Suppliers", to: "/settings/suppliers", icon: ShoppingBag },
+          { label: "Materials", to: "/settings/materials", icon: Package },
+        ],
+      },
     ],
   },
   {
@@ -244,7 +306,13 @@ export const dashboardNavigation: NavigationItem[] = [
     to: "/capacity/planning",
     icon: Cog,
     module: "capacity",
-    allowedRoles: ["super_admin", "merchandising_user", "management_user"],
+    allowedRoles: [
+      "super_admin",
+      "merchandising_user",
+      "management_user",
+      "planning_user",
+      "production_user",
+    ],
     children: [{ label: "Planning Board", to: "/capacity/planning", icon: CalendarDays }],
   },
   {
@@ -259,6 +327,7 @@ export const dashboardNavigation: NavigationItem[] = [
     children: [
       { label: "Inspections", to: "/quality/dashboard", icon: ClipboardCheck },
       { label: "Defect Analysis", to: "/quality/defects", icon: BarChart3 },
+      { label: "Yarn QC", to: "/quality/yarn", icon: Cable },
     ],
   },
   {
@@ -268,11 +337,54 @@ export const dashboardNavigation: NavigationItem[] = [
     // incharge his own login can make that role on the Roles screen and hand
     // him the Knitting screens alone.
     label: "Production",
-    to: "/production/knitting",
+    to: "/production/flow",
     icon: Factory,
     module: "production",
-    allowedRoles: ["super_admin", "management_user", "merchandising_user", "gm_boss"],
+    allowedRoles: [
+      "super_admin",
+      "management_user",
+      "merchandising_user",
+      "gm_boss",
+      "production_user",
+      "knitting_user",
+      "linking_user",
+      "finishing_user",
+      "planning_user",
+    ],
     children: [
+      // The master flowchart, Phase 01 to 08B.
+      { label: "Production Flow", to: "/production/flow", icon: Workflow },
+      { label: "Daily Production Report", to: "/production/daily-report", icon: BarChart3 },
+      // The IE department's knitting workbook ("All Summary").
+      {
+        label: "IE (Knitting)",
+        to: "/production/ie",
+        icon: Gauge,
+        children: [
+          { label: "IE Reports", to: "/production/ie", icon: BarChart3 },
+          { label: "Daily Entry", to: "/production/ie/daily", icon: PenLine },
+          { label: "Style SMV", to: "/production/ie/smv", icon: Timer },
+          { label: "Efficiency Goals", to: "/production/ie/goals", icon: Target },
+          { label: "Floors & Blocks", to: "/production/ie/setup", icon: Cog },
+        ],
+      },
+      {
+        label: "Enter Work",
+        to: "/production/flow/knitting",
+        icon: Workflow,
+        children: [
+          { label: "01 · Planning & Size Set", to: "/production/flow/planning", icon: CalendarDays },
+          { label: "02 · Knitting", to: "/production/flow/knitting", icon: Factory },
+          { label: "03 · Linking", to: "/production/flow/linking", icon: Cable },
+          { label: "04 · Trimming & Mending", to: "/production/flow/trimming", icon: Scissors },
+          { label: "05 · Washing", to: "/production/flow/washing", icon: Droplets },
+          { label: "05B · Attachment", to: "/production/flow/attachment", icon: Paperclip },
+          { label: "06 · Sewing", to: "/production/flow/sewing", icon: Shirt },
+          { label: "07 · PQC & Pressing", to: "/production/flow/pqc", icon: ClipboardCheck },
+          { label: "08A · Finishing & Packing", to: "/production/flow/finishing", icon: Package },
+          { label: "08B · Final Inspection & Shipment", to: "/production/flow/shipment", icon: Ship },
+        ],
+      },
       {
         label: "Knitting",
         to: "/production/knitting",
@@ -281,7 +393,6 @@ export const dashboardNavigation: NavigationItem[] = [
           { label: "Planning", to: "/production/knitting/planning", icon: CalendarDays },
           { label: "Store Requisition", to: "/production/knitting/requisition", icon: ClipboardList },
           { label: "Issuance Log", to: "/production/knitting/issuance", icon: Truck },
-          { label: "Daily Progress", to: "/production/knitting/daily", icon: BarChart3 },
         ],
       },
       {
@@ -311,9 +422,12 @@ export const dashboardNavigation: NavigationItem[] = [
     to: "/management",
     icon: BarChart3,
     module: "reports",
-    allowedRoles: ["super_admin", "management_user"],
+    // The GM reads the production dashboard; the reports module already
+    // grants gm_boss read access on the server.
+    allowedRoles: ["super_admin", "management_user", "gm_boss", "planning_user"],
     children: [
       { label: "Dashboard", to: "/management", icon: Gauge },
+      { label: "Production Dashboard", to: "/management/production-dashboard", icon: Factory },
       { label: "PO Tracker", to: "/management/po-tracker", icon: ScanSearch },
       {
         label: "Booking + CFMD + Balance",
@@ -452,18 +566,72 @@ function pruneToAllowedScreens(
     )
 }
 
+/**
+ * The yarn and design portals keep to their own work: the master schedule is
+ * not in their menu and not where they land, whatever the schedule module says.
+ */
+const KEPT_OFF: Partial<Record<UserRole, AppModuleKey[]>> = {
+  yarn_user: ["schedule"],
+  design_user: ["schedule"],
+  // The floors' own screens — knitting, linking, finishing, the planning
+  // board — are the floors' work, not merchandising's.
+  merchandising_user: ["production", "capacity"],
+}
+
+/** Single screens a role is kept off, though it keeps the rest of the section. */
+const SCREENS_KEPT_OFF: Partial<Record<UserRole, string[]>> = {
+}
+
+/**
+ * A role's own work first. A merchandiser opens on the orders, then the
+ * schedule they feed, then the samples and the buying behind them.
+ */
+const FIRST: Partial<Record<UserRole, AppModuleKey[]>> = {
+  merchandising_user: ["merchandise", "schedule", "sample", "sourcing"],
+}
+
+/**
+ * Roles whose menu keeps its sections. The menu is flattened for a role that
+ * works in one part of the system; one that works across several reads three
+ * "Dashboard"s and two "Settings" in a row unless each sits under its heading.
+ */
+const GROUPED: UserRole[] = ["merchandising_user"]
+
 export function getNavigationForUser(
   userRole: UserRole,
   permissions: AppModuleKey[] = [],
   screens?: string[]
 ) {
+  const keptOff = KEPT_OFF[userRole] ?? []
+  const offScreens = SCREENS_KEPT_OFF[userRole] ?? []
   const allowedItems = pruneToAllowedScreens(
-    dashboardNavigation.filter((item) => permissions.includes(item.module)),
+    dashboardNavigation
+      .filter((item) => permissions.includes(item.module) && !keptOff.includes(item.module))
+      .map((item) =>
+        offScreens.length && item.children
+          ? { ...item, children: item.children.filter((child) => !offScreens.includes(child.to)) }
+          : item
+      ),
     screens
   )
 
+  const first = FIRST[userRole] ?? []
+  const rank = (item: NavigationItem) => {
+    const at = first.indexOf(item.module)
+    return at === -1 ? first.length : at
+  }
+  const ordered = first.length
+    ? allowedItems.map((item, index) => ({ item, index })).sort((a, b) => rank(a.item) - rank(b.item) || a.index - b.index).map(({ item }) => item)
+    : allowedItems
+
   if (isPrivilegedSidebarRole(userRole)) {
-    return allowedItems
+    return ordered
+  }
+
+  // The overview is the administrator's; a sectioned menu leaves it out as the
+  // flattened one always has.
+  if (GROUPED.includes(userRole)) {
+    return ordered.filter((item) => item.module !== "dashboard")
   }
 
   return allowedItems.flatMap((item) => {
@@ -488,6 +656,16 @@ export function getDefaultRoute(
   permissions: AppModuleKey[] | undefined = [],
   screens?: string[]
 ) {
+  // A merchandiser starts on their own orders, where they can open them.
+  if (userRole === "merchandising_user" && canOpenScreen("/merchandise", screens)) {
+    return "/merchandise"
+  }
+
+  // Design starts on its own queue, not on the sample screens listed above it.
+  if (userRole === "design_user" && permissions.includes("design") && canOpenScreen("/design/dashboard", screens)) {
+    return "/design/dashboard"
+  }
+
   return getNavigationForUser(userRole, permissions, screens)[0]?.to ?? "/login"
 }
 

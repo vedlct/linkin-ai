@@ -34,6 +34,7 @@ export const moduleFormStorageKeys: Record<
   commercial: [],
   quality: [],
   capacity: [],
+  schedule: [],
 
   // Administration keeps nothing in browser storage: a half-typed account is
   // not a draft worth restoring.

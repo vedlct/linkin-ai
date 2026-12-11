@@ -55,21 +55,21 @@ class Notification extends BaseModel
     {
         return $query
             ->where(function (Builder $addressed) use ($userId, $roleId) {
-                $addressed->where('user_id', $userId);
+                $addressed->where('notifications.user_id', $userId);
 
                 if ($roleId !== null) {
-                    $addressed->orWhere('role_id', $roleId);
+                    $addressed->orWhere('notifications.role_id', $roleId);
                 }
             })
             ->where(function (Builder $scoped) use ($companyId) {
-                $scoped->whereNull('company_id');
+                $scoped->whereNull('notifications.company_id');
 
                 if ($companyId !== null) {
-                    $scoped->orWhere('company_id', $companyId);
+                    $scoped->orWhere('notifications.company_id', $companyId);
                 }
             })
             ->where(function (Builder $live) {
-                $live->whereNull('expires_at')->orWhere('expires_at', '>', now());
+                $live->whereNull('notifications.expires_at')->orWhere('notifications.expires_at', '>', now());
             });
     }
 

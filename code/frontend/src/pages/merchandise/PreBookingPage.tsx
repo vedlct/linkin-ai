@@ -75,6 +75,7 @@ type BookingForm = {
   style_id: string
   season_id: string
   gauge_id: string
+  costing_minutes: string
   inspection_date: string
   remarks: string
 }
@@ -87,6 +88,7 @@ const emptyBooking: BookingForm = {
   style_id: "",
   season_id: "",
   gauge_id: "",
+  costing_minutes: "",
   inspection_date: "",
   remarks: "",
 }
@@ -185,6 +187,13 @@ export function PreBookingPage() {
             value: String(gauge.id),
           })),
         ],
+      },
+      {
+        name: "costing_minutes",
+        label: "Costing minutes per piece",
+        type: "number",
+        section: "What it is for",
+        hint: "Without it the booking holds no machine time on the production dashboard.",
       },
       { name: "inspection_date", label: "Inspection date", type: "date", section: "What it is for" },
       { name: "remarks", label: "Note", type: "textarea", section: "What it is for" },
@@ -414,6 +423,7 @@ export function PreBookingPage() {
             ...(values.style_id ? { style_id: Number(values.style_id) } : {}),
             ...(values.season_id ? { season_id: Number(values.season_id) } : {}),
             ...(values.gauge_id ? { gauge_id: Number(values.gauge_id) } : {}),
+            ...(values.costing_minutes ? { costing_minutes: Number(values.costing_minutes) } : {}),
             ...(values.inspection_date ? { inspection_date: values.inspection_date } : {}),
             ...(values.remarks ? { remarks: values.remarks } : {}),
           })

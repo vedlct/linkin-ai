@@ -8,7 +8,7 @@ Role-based ERP frontend for knit garment operations, covering the full PO lifecy
 
 - Login, Forgot Password, and Reset Password pages
 - Real authentication against the API; the session is refreshed on every load, so a permission change reaches somebody without them signing out
-- Role-based access control, with the roles held in the database rather than in code — ten ship with the system and the client adds their own
+- Role-based access control, with the roles held in the database rather than in code — sixteen ship with the system and the client adds their own
 - Module and menu-item permissions set on a screen, not by a developer
 - Protected routing — each module locked to its department role
 - Unauthorized (403) and Not Found (404) pages
@@ -783,6 +783,129 @@ figure, because there is one place it is computed.
 - Every one of these is **filtered to the acting company**. A view cannot see
   who is asking, so the boundary is applied above it — and with no acting
   company a report returns nothing rather than everything
+- **Production Dashboard** — the GM's month at a glance, worked out the way the
+  client's master schedule works it out: booked minutes (quantity × costing
+  minutes, orders and pre-bookings) against machine minutes for each gauge group
+  (3/3.5, Multi 5+7, 9, 12/14), with the part past capacity marked; the month's
+  order pipeline (not started, in production, closed, cancelled); orders whose
+  proposed inspection is past or within 14 days with yarn not in-house; shipped
+  value by month; the largest buyers this year; production and sample machines
+  per factory (Best Wool, Surabari, Dynamic); costing minutes; and minutes and
+  average minutes per piece by month and gauge group; pieces shipped by each
+  floor (Best Wool 1 and 2, Dynamic); and what each buyer held machine time for
+  in January against what they have confirmed since — counted under every brand
+  that pre-booking covers, with the buyers who ordered without holding time on a
+  line of their own. Both companies together, or the acting company only. Open
+  to Admin, Management and the GM. Every chart has a table view
+
+### The master schedule, imported
+
+The planners run both factories from one workbook — *MASTER SCHEDULE OF 2026*.
+`php artisan erp:import-master-schedule <file.xlsx> [--dry-run] [--as=email]`
+brings it in:
+
+- **Each month sheet row** becomes an order, or a pre-booking where the row is
+  grey or says PRE-BOOKING. A **red row is a cancelled order** — kept, counted,
+  and blocked by the database from moving through the workflow until restored
+- The **BYR NAME cell** is read as buyer, brand and merchandiser —
+  "J&J(PREMIUM)- SHAZAL" is Bestseller, Jack & Jones Premium, Shazal — so the
+  ninety-odd spellings in a year's workbook land on 26 buyers
+- **PROD STATUS** sets the stage (CLOSE → completed, RUNNING BW/DS → knitting);
+  the DSIL column or RUNNING DS puts an order under Dynamic. The schedule only
+  ever moves an order forward, never back past where the workflow has taken it
+- The yarn columns set **in-house** and the **yarn ETA** ("ORDERED ETA 15TH SEP")
+- The **CAPACITY sheet** becomes 2,081 machines marked Production or Sample, and
+  monthly machine minutes per factory and gauge group
+- The **export summary** becomes shipped quantity and value per month, for both
+  companies and for each
+- The **four yarn sheets** — the two date windows and each factory's April
+  deliveries — become the yarn plan: 1,416 rows, each tied to the order it is
+  about where one matches, with the local and imported ETA kept as a date where
+  the planner knows one and as their own words where they do not ("ORDERED ETA
+  25TH APR", "IN-HOUSE; BALANCE YARN 758 KG")
+- The **COMPARISON sheet** becomes confirmed against initially pre-booked
+  quantity, buyer by buyer, gauge band by gauge band, month by month. The rows
+  that add several buyers up — "MGF ALL BRAND", "BONOBO/CELIO/GMS" — are marked
+  as such, so the buyers total to the sheet's own grand total to the piece
+- The **EXCESS QTY BASED CAPACITY sheet**, the **advance-quantity grids** under
+  the yarn sheets, **last year's closing output**, and the **shipment tables by
+  factory and by buyer** are all kept as the planners state them, with the
+  sentences the planning sheets carry under their figures
+- The **tables each month sheet closes with** — three delivery slots with the
+  minutes each holds, the minutes booked into them and the pieces behind them,
+  and the month's capacity and booking by gauge — come in with the orders above
+  them
+- On the order itself: **trims and attachments**, nylon-spandex and lurex, the
+  **projected local and imported yarn production start**, the **lead times**, the
+  **certificate** the buyer requires (GRS, RWS, OCS), which month the local and
+  imported yarn count in, and January 2027's linking yarn status
+- These tables are **written whole by each import**: a row that leaves the
+  workbook leaves the system with it, so nothing survives from a revision the
+  planners have moved on from
+- **Run it again with each new workbook**: rows are recognised and updated, not
+  added twice; an order that has left the schedule is set aside, not destroyed
+- Every import is **checked against the workbook's own ORDER BOOKING SUMMARY**
+  and recorded. Where a TTL MIN cell disagrees with quantity × costing minutes
+  the import books the product and lists the row, so a gap between the system
+  and the summary sheet is explained row by row
+- `php artisan erp:remove-demo-data` takes the demonstration buyers, orders,
+  pre-bookings, styles, sample rounds, machines and capacity out; accounts,
+  roles and permissions are left alone
+- The workbook records the order and says nothing about the sampling, so the
+  sample screens open empty on a system with a year of business in it.
+  `php artisan erp:open-sample-rounds` raises a round against orders that have
+  none — the buyer, the style, the merchandiser, the date the sample is wanted
+  by and where the yarn and trims stand all read off the order, and each round
+  is carried to a different point in the cycle so the board shows the work as it
+  actually moves. `--remove` takes back exactly those and leaves anything the
+  sample room has raised since
+
+### The master schedule, as a spreadsheet
+
+**Master Schedule** is a module of its own, open to every role. The GM and the
+administrator keep the workbook; everyone else reads it. Who reads and who
+writes is set on Roles & Permissions like any other module.
+
+- **Master Schedule (Excel)** opens the workbook as a real spreadsheet (Univer,
+  open source), not a screen drawn to look like one. For a reader it is the
+  same sheet, read-only, and it says so when the GM has saved a newer version
+- **Master Schedule (Tables)** lays out every sheet — the months, the summary,
+  the comparison, capacity, the yarn sheets — as plain tables with the sheet's
+  own colours and figures. Month sheets can be searched and filtered by colour,
+  and a row that is an order opens as a form with every field of the order
+
+What the spreadsheet does:
+
+- **Whatever Excel does to a sheet, this does**: formulas, number and date
+  formats, fonts, fills, borders, merged cells, frozen panes, filters, sorting,
+  find and replace, conditional formatting, data validation, notes, links,
+  images, inserting and deleting rows and columns, new sheets, undo and redo,
+  copy and paste to and from Excel
+- **A row of a month sheet is its order.** Typing into it writes to the order;
+  a change made to the order on any other screen is written into the row the
+  next time the sheet is opened or looked at. A formula counts — `=14490-3900`
+  in ORDER QTY sets the quantity to 10,590, and the lead-time columns follow
+  their own `=F−N`
+- **A row with a buyer typed on it is a new order**; a row deleted is an order
+  withdrawn, and that one thing is asked about first. A row cut to another
+  month's sheet moves month. Rows keep the order they stand in, so sorting or
+  dragging is all it takes to reorder them
+- **Colour means what the sheet's own key says it means.** A red buyer or style
+  cell is a cancelled order — painting it cancels the order, taking the red off
+  brings it back — and green, grey, yellow and blue cells and red lettering are
+  read the way the import read them (checked against all 2,466 rows)
+- Rows that were on the client's sheet and are not orders — pre-bookings, lines
+  carried for reference — stay ordinary cells
+- **Nobody presses save.** A pause in typing saves the workbook and writes what
+  changed to the orders. Two people saving over each other is refused rather
+  than allowed, and whatever an order could not take is listed with the reason
+- **Download as Excel** hands the whole workbook back as a .xlsx
+
+`private/master-schedule-workbook/xlsx_to_workbook.py` writes the client's
+.xlsx out as the workbook the screen opens, and
+`php artisan erp:load-schedule-workbook <file.json>` puts it in place and ties
+each row to the order the import made from it. Not in the open-source
+spreadsheet: charts, pivot tables, printing and macros.
 
 ## 8b. Production — The Factory Floor
 
@@ -812,12 +935,22 @@ requisitions.
 - The issuance log is read-only on the floor: the store issues, the floor
   receives. Two counts of one trolley is the failure that avoids
 - Each floor's sheets fold under it in the menu rather than listing ten items in a row
-- Opened to the people who watch the floor. Nobody works it yet — the client has no floor roles — and they can add a "Knitting Incharge" on the Roles screen and hand it the Knitting screens alone, without a developer
+- Each floor has a person, not a shared password. **Knitting In-charge,
+  Linking In-charge and Finishing In-charge** are the same grant with different
+  screens: the knitting in-charge signs in to knitting and the linking pages are
+  not there — not greyed, not refused on click, not in the menu — and above them
+  a **Production Manager** who holds all three. They move an order through the
+  nine production steps of the workflow, which until then nobody but the
+  administrator could do
 
 ## 8c. Notifications
 
 Twelve events, and an inbox per person.
 
+- Ten of the twelve are written the moment the thing happened; the two that are
+  about time passing — a credit expiring, material sitting unsourced — are swept
+  nightly at one in the morning, and the database is backed up half an hour
+  later, kept for a fortnight
 - **Every alert is written by a database trigger** at the moment the thing it
   reports actually happened — an invoice submitted, a budget passing its
   ceiling, a lot failing inspection, a month going overbooked. An alert and the
@@ -935,10 +1068,25 @@ loading list.
 
 ## 9. Administration
 
+- Sixteen roles, one per department that acts: merchandising, design, yarn,
+  store, sourcing, commercial, quality, the **sample room**, the **planners**
+  who own the master schedule and the capacity board, the **three floors** and
+  the **production manager** over them, plus management, the GM and the
+  administrator
+- `php artisan erp:create-team-accounts` opens an account for each of those
+  departments and for **every merchandiser the master schedule names** — the
+  workbook says who handles each order, so the account and the order find each
+  other from the first sign-in. Run it again after a new workbook and it adds
+  whoever is new and leaves everyone else, and their passwords, alone
 - People — add somebody, edit them, unlock an account that locked itself out at five wrong passwords, set a temporary password, sign somebody out everywhere, take a leaver off
 - A password an administrator sets is temporary: the person is held on the change-password screen until they choose their own, and choosing one signs out every other session
 - Roles — one grid, roles down and modules across, so "what does a merchandiser see that a designer does not?" is answered by reading a row
 - Three states per cell, not two checkboxes: cannot open, see only, see and change. Read-without-write is a real answer and write-without-read is not a state a screen can be in
+- **An order is read by every department that works on it.** Design writes
+  consumption against it, Yarn buys for it, the store receives its trims, the
+  floors knit it — each of them reads the order behind their own screen and none
+  of them can change it. The screens they are not meant to open are kept off
+  their menu rather than left to be refused on arrival
 - **Read-without-write reaches the screen, not just the server.** Three roles
   hold production read-only and management holds budget and capacity the same
   way, so those screens draw no "hand work over", no "allocate a ceiling", no
@@ -978,6 +1126,15 @@ loading list.
 ## 12. Forms & Data Entry
 
 - React Hook Form based record form modals
+- **A form that will not save says why, in the form.** Every box carries its own
+  rule, and a refused save names the boxes at the top, outlines them, and writes
+  the reason under each — "Choose one", "Fill this in", "1 or more" — then puts
+  the cursor in the first. Required boxes are marked before anybody clicks.
+  Nothing is demanded of a box that cannot be typed into, and the reason a box
+  is demanded is the same one the server would give
+- **The server's refusal reaches the person too**: a 422 arrives as the reasons
+  it carries per field, not as "Request failed with status code 422", and the
+  form stays open on what was typed
 - Daily production entry modal
 - File upload field
 - Form registry & form submissions store (persistent)
@@ -1019,4 +1176,6 @@ loading list.
 ## In Progress / Upcoming
 
 - Audit trail hardening and deeper stage-level validation
+- Importing the master schedule from the screen, not only from the command line
+- Capacity by month as the factory's machine count changes — the import applies the CAPACITY sheet's current count to every month
 - Reading the last of the buyer orders: Strauss loses the row glued into a page heading, BESTSELLER's sample order finds two of its five deliveries, and Beaumanoir prints five sizes into one cell — each says so on the review screen rather than guessing

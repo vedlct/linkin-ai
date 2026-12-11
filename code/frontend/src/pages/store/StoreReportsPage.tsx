@@ -354,7 +354,7 @@ export function StoreReportsPage() {
         filters={["Inspections", "Rejections only", "Deliveries"]}
         activeFilter={which}
         onFilterChange={setWhich}
-        searchPlaceholder="Search by delivery, challan, order, supplier or item"
+        searchPlaceholder="Search by PO, delivery, challan, supplier or item"
         searchValue={search}
         onSearchChange={setSearch}
         compact

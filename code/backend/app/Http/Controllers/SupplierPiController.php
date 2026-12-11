@@ -40,6 +40,7 @@ class SupplierPiController extends Controller
                 'supplier:supplier_id,supplier_code,supplier_name,supplier_type,country',
                 'buyer:buyer_id,buyer_name',
                 'style:style_id,style_no,style_name',
+                'purchaseOrder:po_id,po_number',
                 'budget:budget_id,budget_no,allocated_amount,committed_amount,spent_amount,remaining_amount',
             ])
             ->withCount('lines')
@@ -54,7 +55,8 @@ class SupplierPiController extends Controller
                 $q->where(function ($w) use ($v) {
                     $w->where('pi_no', 'like', "%{$v}%")
                         ->orWhere('supplier_pi_ref', 'like', "%{$v}%")
-                        ->orWhereHas('supplier', fn ($s) => $s->where('supplier_name', 'like', "%{$v}%"));
+                        ->orWhereHas('supplier', fn ($s) => $s->where('supplier_name', 'like', "%{$v}%"))
+                        ->orWhereHas('purchaseOrder', fn ($o) => $o->where('po_number', 'like', "%{$v}%"));
                 });
             })
             ->orderByDesc('pi_date')
@@ -240,6 +242,7 @@ class SupplierPiController extends Controller
             'supplier_origin' => $pi->supplier?->country === 'Bangladesh' ? 'Local' : 'Foreign',
             'buyer' => $pi->buyer?->buyer_name,
             'style_no' => $pi->style?->style_no,
+            'po_number' => $pi->purchaseOrder?->po_number,
             'stage' => $pi->sourcing_stage,
             'currency' => $pi->currency_code,
             'amount' => (float) $pi->total_amount,
@@ -258,7 +261,6 @@ class SupplierPiController extends Controller
     public static function detail(SupplierPi $pi): array
     {
         return self::summary($pi) + [
-            'po_number' => $pi->purchaseOrder?->po_number,
             'valid_until' => $pi->valid_until?->toDateString(),
             'payment_terms' => $pi->payment_terms,
             'delivery_terms' => $pi->delivery_terms,

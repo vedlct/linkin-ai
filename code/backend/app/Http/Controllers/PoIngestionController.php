@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\PoFieldDefinition;
 use App\Models\PoStaging;
 use App\Models\PoStagingLine;
+use App\Models\PurchaseOrder;
 use App\Models\SourceFile;
 use App\Services\Ocr\OcrClient;
 use App\Services\PoIngestionService;
@@ -54,7 +55,7 @@ class PoIngestionController extends Controller
                 'is_line_field' => $f->is_line_field,
                 'buyer_id' => $f->buyer_id,
                 'sort_order' => $f->sort_order,
-                'options' => $f->options,
+                'options' => $this->optionsOf($f),
                 'help_text' => $f->help_text,
                 'maps_to_column' => $f->maps_to_column,
             ])->values(),
@@ -64,6 +65,39 @@ class PoIngestionController extends Controller
                 'ocr_available' => $this->ocr->enabled(),
             ],
         );
+    }
+
+    /** Columns whose values the form may offer back as choices. */
+    private const SUGGESTED_FROM = ['schedule_buyer_label'];
+
+    /**
+     * A field's choices as the form draws them.
+     *
+     * Most are fixed in the catalogue. One that says suggest_from is offered
+     * what the orders already say in that column — BYR NAME as the sheet names
+     * the buyer and the merchandiser — most used first, so the common one is
+     * picked rather than typed a sixth way.
+     */
+    private function optionsOf(PoFieldDefinition $f): mixed
+    {
+        $column = is_array($f->options) ? ($f->options['suggest_from'] ?? null) : null;
+
+        if (! in_array($column, self::SUGGESTED_FROM, true)) {
+            return $f->options;
+        }
+
+        return [
+            'suggest' => PurchaseOrder::query()
+                ->whereNotNull($column)
+                ->where($column, '<>', '')
+                ->groupBy($column)
+                ->orderByRaw('COUNT(*) DESC')
+                ->limit(300)
+                ->pluck($column)
+                ->map(fn ($v) => trim((string) $v))
+                ->unique()
+                ->values(),
+        ];
     }
 
     /**
@@ -473,6 +507,10 @@ class PoIngestionController extends Controller
         return [
             'staging_line_id' => $l->staging_line_id,
             'line_ref' => $l->line_ref,
+            // The style the line's own table gave it. One order can carry
+            // several — KARIBAN's lists PK903 and PK910 — and each is a row of
+            // its own on the master schedule.
+            'style_no' => is_array($l->raw_data) && isset($l->raw_data['style_no']) ? (string) $l->raw_data['style_no'] : null,
             'colour_text' => $l->colour_text,
             'colour_code' => $l->colour_code,
             'colour_id' => $l->colour_id,

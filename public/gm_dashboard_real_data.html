@@ -1,0 +1,120 @@
+<div>
+<h2 class="sr-only">GM dashboard for BWSL and DSIL built from real figures in the August 2026 sheet: capacity utilization by gauge, order pipeline counts, yarn risk alerts, monthly shipped value trend, top buyers, and factory-wise machine share.</h2>
+
+<div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
+  <div>
+    <p style="font-size:15px; font-weight:500; margin:0;">BWSL and DSIL — production overview</p>
+    <p style="font-size:12px; color:var(--text-muted); margin:2px 0 0;">As of 28 Aug 2026</p>
+  </div>
+  <span style="font-size:12px; color:var(--text-secondary); border:0.5px solid var(--border); border-radius:var(--radius); padding:4px 10px;"><i class="ti ti-refresh" style="font-size:14px; vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>Live</span>
+</div>
+
+<div style="background:var(--surface-2); border:0.5px solid var(--border); border-radius:12px; padding:1rem 1.25rem; margin-bottom:12px;">
+  <p style="font-size:13px; font-weight:500; margin:0 0 10px;"><i class="ti ti-gauge" style="font-size:16px; vertical-align:-2px; margin-right:6px;" aria-hidden="true"></i>Capacity vs booking, August</p>
+  <div style="display:flex; flex-direction:column; gap:10px;">
+    <div>
+      <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:4px;"><span>3 GG</span><span>16%</span></div>
+      <div style="background:var(--surface-1); border-radius:99px; height:8px; overflow:hidden;"><div style="width:16%; height:100%; background:#378ADD;"></div></div>
+    </div>
+    <div>
+      <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:4px;"><span>Multi (5+7 GG)</span><span>126%</span></div>
+      <div style="background:var(--surface-1); border-radius:99px; height:8px; overflow:hidden;"><div style="width:100%; height:100%; background:#E24B4A;"></div></div>
+    </div>
+    <div>
+      <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:4px;"><span>9 GG</span><span>87%</span></div>
+      <div style="background:var(--surface-1); border-radius:99px; height:8px; overflow:hidden;"><div style="width:87%; height:100%; background:#378ADD;"></div></div>
+    </div>
+    <div>
+      <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:4px;"><span>12 GG</span><span>94%</span></div>
+      <div style="background:var(--surface-1); border-radius:99px; height:8px; overflow:hidden;"><div style="width:94%; height:100%; background:#378ADD;"></div></div>
+    </div>
+  </div>
+  <p style="font-size:12px; color:var(--text-danger); margin:10px 0 0;"><i class="ti ti-alert-triangle" style="font-size:14px; vertical-align:-2px; margin-right:4px;" aria-hidden="true"></i>Multi GG over capacity by about 5.8M minutes this month; overall booking is 104% of capacity</p>
+</div>
+
+<div style="background:var(--surface-2); border:0.5px solid var(--border); border-radius:12px; padding:1rem 1.25rem; margin-bottom:12px;">
+  <p style="font-size:13px; font-weight:500; margin:0 0 10px;"><i class="ti ti-list-check" style="font-size:16px; vertical-align:-2px; margin-right:6px;" aria-hidden="true"></i>Order pipeline, August order lines</p>
+  <div style="display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px;">
+    <div style="background:var(--surface-1); border-radius:var(--radius); padding:10px;"><p style="font-size:11px; color:var(--text-secondary); margin:0;">Pre-booked</p><p style="font-size:20px; font-weight:500; margin:2px 0 0;">1</p></div>
+    <div style="background:var(--surface-1); border-radius:var(--radius); padding:10px;"><p style="font-size:11px; color:var(--text-secondary); margin:0;">In production</p><p style="font-size:20px; font-weight:500; margin:2px 0 0;">54</p></div>
+    <div style="background:var(--surface-1); border-radius:var(--radius); padding:10px;"><p style="font-size:11px; color:var(--text-secondary); margin:0;">Closed/shipped</p><p style="font-size:20px; font-weight:500; margin:2px 0 0;">131</p></div>
+    <div style="background:var(--surface-1); border-radius:var(--radius); padding:10px;"><p style="font-size:11px; color:var(--text-secondary); margin:0;">Cancelled</p><p style="font-size:20px; font-weight:500; margin:2px 0 0;">39</p></div>
+  </div>
+  <p style="font-size:12px; color:var(--text-muted); margin:10px 0 0;">225 total order lines in August tab, cancelled flagged by red highlight</p>
+</div>
+
+<div style="background:var(--surface-2); border:0.5px solid var(--border); border-radius:12px; padding:1rem 1.25rem; margin-bottom:12px;">
+  <p style="font-size:13px; font-weight:500; margin:0 0 10px;"><i class="ti ti-truck-delivery" style="font-size:16px; vertical-align:-2px; margin-right:6px;" aria-hidden="true"></i>Yarn risk alerts</p>
+  <div style="display:flex; flex-direction:column; gap:8px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; border-left:3px solid #E24B4A; padding:6px 10px; background:var(--surface-1); border-radius:0 var(--radius) var(--radius) 0;">
+      <span style="font-size:13px;">Inspection date passed, yarn still not in-house</span>
+      <span style="font-size:13px; font-weight:500; color:var(--text-danger);">13 styles</span>
+    </div>
+    <div style="display:flex; justify-content:space-between; align-items:center; border-left:3px solid #EF9F27; padding:6px 10px; background:var(--surface-1); border-radius:0 var(--radius) var(--radius) 0;">
+      <span style="font-size:13px;">Inspection within 14 days, yarn still not in-house</span>
+      <span style="font-size:13px; font-weight:500; color:var(--text-warning);">4 styles</span>
+    </div>
+  </div>
+</div>
+
+<div style="background:var(--surface-2); border:0.5px solid var(--border); border-radius:12px; padding:1rem 1.25rem; margin-bottom:12px;">
+  <p style="font-size:13px; font-weight:500; margin:0 0 4px;"><i class="ti ti-chart-line" style="font-size:16px; vertical-align:-2px; margin-right:6px;" aria-hidden="true"></i>Shipped value trend, Jan to Aug</p>
+  <div style="position:relative; width:100%; height:180px;">
+    <canvas id="exportChart" role="img" aria-label="Line chart of monthly shipped value from January to August 2026, peaking in June at about 18.5 million dollars">Monthly shipped value ($): Jan 5.1M, Feb 2.5M, Mar 1.9M, Apr 5.3M, May 13.4M, Jun 18.5M, Jul 14.5M, Aug 7.4M</canvas>
+  </div>
+</div>
+
+<div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+  <div style="background:var(--surface-2); border:0.5px solid var(--border); border-radius:12px; padding:1rem 1.25rem;">
+    <p style="font-size:13px; font-weight:500; margin:0 0 4px;"><i class="ti ti-building-store" style="font-size:16px; vertical-align:-2px; margin-right:6px;" aria-hidden="true"></i>Top buyers, YTD qty</p>
+    <div style="position:relative; width:100%; height:170px;">
+      <canvas id="buyerChart" role="img" aria-label="Horizontal bar chart of top five buyers by year to date order quantity, led by Bestseller at 4.86 million pieces">Top buyers by qty: Bestseller 4.86M, El Corte 0.77M, MGF 0.67M, Terranova 0.66M, Celio 0.42M</canvas>
+    </div>
+  </div>
+  <div style="background:var(--surface-2); border:0.5px solid var(--border); border-radius:12px; padding:1rem 1.25rem;">
+    <p style="font-size:13px; font-weight:500; margin:0 0 10px;"><i class="ti ti-building-factory-2" style="font-size:16px; vertical-align:-2px; margin-right:6px;" aria-hidden="true"></i>Machine share in production</p>
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div>
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:4px;"><span>Best Wool</span><span>88%</span></div>
+        <div style="background:var(--surface-1); border-radius:99px; height:8px;"><div style="width:88%; height:100%; background:#1D9E75; border-radius:99px;"></div></div>
+      </div>
+      <div>
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:4px;"><span>Surabari</span><span>98%</span></div>
+        <div style="background:var(--surface-1); border-radius:99px; height:8px;"><div style="width:98%; height:100%; background:#1D9E75; border-radius:99px;"></div></div>
+      </div>
+      <div>
+        <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--text-secondary); margin-bottom:4px;"><span>Dynamic</span><span>97%</span></div>
+        <div style="background:var(--surface-1); border-radius:99px; height:8px;"><div style="width:97%; height:100%; background:#1D9E75; border-radius:99px;"></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+new Chart(document.getElementById('exportChart'), {
+  type: 'line',
+  data: {
+    labels: ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug'],
+    datasets: [{ data: [5.11,2.50,1.92,5.28,13.43,18.51,14.50,7.40], borderColor:'#2a78d6', backgroundColor:'rgba(42,120,214,0.1)', fill:true, tension:0.3, pointRadius:3 }]
+  },
+  options: {
+    responsive:true, maintainAspectRatio:false,
+    plugins:{ legend:{ display:false } },
+    scales:{ y:{ ticks:{ callback:(v)=>'$'+v+'M' } } }
+  }
+});
+new Chart(document.getElementById('buyerChart'), {
+  type: 'bar',
+  data: {
+    labels: ['Celio','Terranova','MGF','El Corte','Bestseller'],
+    datasets: [{ data: [0.42,0.66,0.67,0.77,4.86], backgroundColor:'#2a78d6', borderRadius:4 }]
+  },
+  options: {
+    indexAxis:'y', responsive:true, maintainAspectRatio:false,
+    plugins:{ legend:{ display:false } },
+    scales:{ x:{ ticks:{ callback:(v)=>v+'M' } } }
+  }
+});
+</script>

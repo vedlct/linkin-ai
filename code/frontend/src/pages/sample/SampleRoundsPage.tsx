@@ -207,7 +207,7 @@ export function SampleRoundsPage() {
   const { user } = useAuth()
   const { data: rounds, isLoading, error } = useGetSampleRoundsQuery(undefined)
   const { data: reference } = useGetReferenceDataQuery(
-    "buyers,styles,brands,merchandisers,designers,sample_types,sample_phases"
+    "buyers,styles,brands,merchandisers,designers,sample_types"
   )
 
   const [openSampleRound] = useOpenSampleRoundMutation()
@@ -243,7 +243,6 @@ export function SampleRoundsPage() {
   const designers = reference?.designers ?? []
   const brands = reference?.brands ?? []
   const sampleTypes = reference?.sample_types ?? []
-  const phases = reference?.sample_phases ?? []
 
   /**
    * The signed-in person, when they are someone a sample can be assigned to.
@@ -307,26 +306,14 @@ export function SampleRoundsPage() {
   }))
 
   /**
-   * Four named groups rather than one run of fourteen boxes.
-   *
-   * The order is the order the work happens in: what is being made, who is
-   * making it, when it is due, and where the materials are. Nothing is hidden —
-   * a merchandiser who wants to fill the whole thing in at once still can.
+   * Opening a round asks only what Design needs to start making it: whose
+   * sample, which style, what kind, how many, who makes it, by when, and what
+   * to make. Brand, second names, yarn and trims positions and the rest are
+   * the status board's, and are added later from Update.
    */
   const openFields: ModalFormField[] = [
     {
-      section: "What is being made",
-      name: "phaseId",
-      label: "Phase",
-      type: "select",
-      required: false,
-      options: phases.map((phase) => ({
-        label: phase.name ?? String(phase.id),
-        value: String(phase.id),
-      })),
-      hint: "Leave empty to start in development — that is where a buyer's idea goes.",
-    },
-    {
+      section: "The sample",
       name: "buyerId",
       label: "Buyer",
       type: "select",
@@ -337,24 +324,20 @@ export function SampleRoundsPage() {
       })),
     },
     {
-      name: "brandId",
-      label: "Brand",
-      type: "select",
-      required: false,
-      options: brandOptionsFor(openFormBuyerId),
-      hint: openFormBuyerId
-        ? "Leave empty if the buyer runs one label. The status board cuts a sheet per brand."
-        : "Choose the buyer first — brands belong to a buyer.",
-    },
-    {
       name: "styleId",
       label: "Style",
       type: "select",
       required: true,
-      options: styles.map((style) => ({
-        label: style.code ?? String(style.id),
-        value: String(style.id),
-      })),
+      // A style belongs to the buyer it was designed for, and the server
+      // refuses another buyer's; with a year's schedule imported the full list
+      // runs past a thousand, so it narrows as soon as a buyer is chosen.
+      options: styles
+        .filter((style) => !openFormBuyerId || String(style.buyer_id) === String(openFormBuyerId))
+        .map((style) => ({
+          label: [style.code, style.name].filter(Boolean).join(" · ") || String(style.id),
+          value: String(style.id),
+        })),
+      hint: openFormBuyerId ? undefined : "Choose the buyer first — the list shows that buyer's styles.",
     },
     {
       name: "sampleTypeId",
@@ -364,74 +347,37 @@ export function SampleRoundsPage() {
       options: typeOptions,
     },
     {
-      name: "sampleName",
-      label: "Sample Name",
-      required: false,
-      placeholder: "3 combo PP, size set cum PP",
-      hint: "The buyer's own wording, kept beside the tidied type.",
-    },
-    { name: "sampleQty", label: "Qty Required", type: "number", placeholder: "1" },
-    {
-      section: "Who is chasing it",
-      name: "merchandiserId",
-      label: "Merchandiser",
-      type: "select",
-      required: false,
-      options: merchandiserOptions,
-      hint: "Yours by default. Left empty, it becomes yours anyway.",
+      name: "sampleQty",
+      label: "Qty Required",
+      type: "number",
+      required: true,
+      placeholder: "1",
+      min: 1,
+      step: 1,
+      hint: "Whole garments.",
     },
     {
-      name: "merchandiser2Id",
-      label: "Second Merchandiser",
-      type: "select",
-      required: false,
-      options: merchandiserOptions,
-      hint: "For a sheet two people run together.",
-    },
-    {
+      section: "For Design",
       name: "designerId",
       label: "Designer",
       type: "select",
       required: false,
       options: designerOptions,
+      hint: "Who makes it. Left empty, it goes to the design team.",
     },
     {
-      name: "designer2Id",
-      label: "Second Designer",
-      type: "select",
-      required: false,
-      options: designerOptions,
-      hint: "For a style two designers developed together.",
-    },
-    {
-      section: "When it is needed",
       name: "requiredBy",
-      label: "Required Ex-Factory Date",
+      label: "Needed By",
       type: "date",
       required: false,
     },
     {
-      name: "priority",
-      label: "Priority",
-      type: "select",
+      name: "remarks",
+      label: "What to make",
+      type: "textarea",
       required: false,
-      options: priorityOptions,
+      placeholder: "The buyer's idea, colours, anything Design should know",
     },
-    {
-      section: "Materials",
-      name: "yarnPosition",
-      label: "Yarn Position",
-      required: false,
-      placeholder: "In-house / one colour due, will in-house 2nd Feb",
-      hint: "Write it as you would on the sheet — \"in-house\" is counted, a promised date is not.",
-    },
-    {
-      name: "trimsPosition",
-      label: "Trims Position",
-      required: false,
-      placeholder: "In-house / button ordered",
-    },
-    { name: "remarks", label: "Remarks", type: "textarea", required: false },
   ]
 
   const boardFields: ModalFormField[] = [
@@ -589,6 +535,10 @@ export function SampleRoundsPage() {
       name: "buyerReference",
       label: "Buyer Reference",
       placeholder: "Their email subject or comment reference",
+      // Their own reference for the decision, where they gave one. A buyer who
+      // says yes on a call leaves nothing to quote, and the round should not be
+      // held up for want of it.
+      required: false,
     },
     {
       name: "remarks",
@@ -597,7 +547,7 @@ export function SampleRoundsPage() {
           ? "Remarks"
           : "What the buyer asked to change",
       type: "textarea",
-      placeholder: "Neckline too tight",
+      placeholder: decisionFor?.decision === "Approved" ? "Optional" : "Neckline too tight",
       // The server refuses a rejection with no reason; asking here saves a
       // round trip and says why.
       required: decisionFor?.decision !== "Approved",
@@ -605,30 +555,17 @@ export function SampleRoundsPage() {
   ]
 
   /**
-   * Where the sample goes next, given where it is now.
+   * Everywhere the sample can go from where it is now.
    *
-   * The cycle the factory runs: the merchandiser passes the buyer's idea to
-   * whoever makes it, they hand the sample back, and the merchandiser sends it
-   * to the buyer. Only development goes to the designer team — every later phase
+   * Any of them, in any order: a sample often comes back to the merchandiser
+   * and goes out to the buyer the same afternoon, or straight from the maker to
+   * the buyer. Only development goes to the designer team — every later phase
    * is made by the sample section, and the server refuses the wrong one anyway.
    */
-  function nextHandsFor(round: SampleRoundRow): SampleCustody[] {
-    const maker: SampleCustody =
-      round.phase_made_by === "Designer" ? "Designer" : "Sample Section"
+  function placesFor(round: SampleRoundRow): SampleCustody[] {
+    const maker: SampleCustody = round.phase_made_by === "Designer" ? "Designer" : "Sample Section"
 
-    if (round.custody === "Merchandiser") {
-      return [maker, "Buyer"]
-    }
-
-    if (round.custody === "Designer" || round.custody === "Sample Section") {
-      return ["Merchandiser"]
-    }
-
-    if (round.custody === "Buyer") {
-      return ["Merchandiser"]
-    }
-
-    return []
+    return ([maker, "Merchandiser", "Buyer"] as SampleCustody[]).filter((place) => place !== round.custody)
   }
 
   /**
@@ -646,15 +583,11 @@ export function SampleRoundsPage() {
         : "Settled — the last category"
     }
 
-    if (round.custody === "Buyer") {
-      return "Record the buyer's feedback, then approve"
-    }
-
-    if (round.custody === "Designer" || round.custody === "Sample Section") {
-      return `With the ${round.custody.toLowerCase()} — take it back when ready`
-    }
-
-    return "Send it to the buyer"
+    // Nothing waits on anything: any button on the row can be pressed now.
+    // This only says where the sample is, and that Confirm settles it.
+    return round.custody === "Buyer"
+      ? "With the buyer — Confirm when they approve"
+      : `With the ${(round.custody ?? "merchandiser").toLowerCase()} — Confirm when the buyer approves`
   }
 
   async function handleHandOver(round: SampleRoundRow, to: SampleCustody) {
@@ -1013,7 +946,7 @@ export function SampleRoundsPage() {
       key: "actions",
       header: "Action",
       render: (round) => (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="flex min-w-[15rem] flex-wrap gap-1.5">
           {/* The board is editable whatever the round's state: a receiving date
               and a quality comment are usually filled in after the buyer has
               already answered. */}
@@ -1037,46 +970,36 @@ export function SampleRoundsPage() {
                 </Button>
               ) : null}
             </>
-          ) : round.custody !== "Buyer" ? (
-            // The cycle, as buttons: pass it to whoever makes it, take it back,
-            // send it to the buyer.
+          ) : (
+            // Every step is offered at once: nothing waits on anything else.
+            // Move the sample to whoever has it next, note what the buyer said,
+            // or settle it — in whatever order the day actually went.
             <>
-              {nextHandsFor(round).map((to) => (
-                <Button
-                  key={to}
-                  size="sm"
-                  variant="outline"
-                  onClick={() => handleHandOver(round, to)}
-                >
-                  {to === "Buyer" ? (
-                    <Send className="mr-1 size-3.5" />
-                  ) : (
-                    <ArrowRightLeft className="mr-1 size-3.5" />
-                  )}
+              {placesFor(round).map((to) => (
+                <Button key={to} size="sm" variant="outline" onClick={() => handleHandOver(round, to)}>
+                  {to === "Buyer" ? <Send className="mr-1 size-3.5" /> : <ArrowRightLeft className="mr-1 size-3.5" />}
                   {to === "Buyer" ? "Send to Buyer" : `To ${to}`}
                 </Button>
               ))}
-            </>
-          ) : (
-            <>
               <Button size="sm" variant="outline" onClick={() => openFeedbackFor(round)}>
                 <MessageSquare className="mr-1 size-3.5" />
                 Feedback
               </Button>
               <Button
                 size="sm"
-                variant="outline"
+                className="bg-emerald-600 text-white hover:bg-emerald-700"
                 onClick={() => {
                   decisionForm.reset(emptyDecisionForm)
                   setDecisionFor({ round, decision: "Approved" })
                 }}
               >
                 <CheckCircle2 className="mr-1 size-3.5" />
-                Approve
+                Confirm
               </Button>
               <Button
                 size="sm"
                 variant="outline"
+                className="border-rose-200 text-rose-700 hover:bg-rose-50 dark:border-rose-400/30 dark:text-rose-300 dark:hover:bg-rose-400/10"
                 onClick={() => {
                   decisionForm.reset(emptyDecisionForm)
                   setDecisionFor({ round, decision: "Rejected" })
@@ -1117,7 +1040,7 @@ export function SampleRoundsPage() {
             }
           >
             <Layers className="mr-2 size-4" />
-            Open a Round
+            Send Sample to Design
           </Button>
         }
       />
@@ -1151,30 +1074,23 @@ export function SampleRoundsPage() {
 
       <RecordFormModal
         open={isOpenModalVisible}
-        title="Open a Sample Round"
-        description="A sample is a complete garment, so record what is actually being made. Rounds are unlimited."
+        title="Send a Sample to Design"
+        description="Only what Design needs to start. Brand, yarn, trims and the rest are added later from Update."
         fields={openFields}
         register={openForm.register}
-        submitLabel="Open Round"
+        submitLabel="Send to Design"
         onClose={() => setOpenModalVisible(false)}
         onReset={() => openForm.reset(freshOpenForm())}
         onSubmit={openForm.handleSubmit(async (values) => {
           const result = await openSampleRound({
             buyer_id: Number(values.buyerId),
             style_id: Number(values.styleId),
-            phase_id: values.phaseId ? Number(values.phaseId) : undefined,
-            sample_name: values.sampleName || undefined,
             sample_qty: values.sampleQty ? Number(values.sampleQty) : undefined,
-            brand_id: values.brandId ? Number(values.brandId) : null,
             sample_type_id: values.sampleTypeId ? Number(values.sampleTypeId) : null,
+            // Whoever opens it chases it; the server says the same.
             merchandiser_id: values.merchandiserId ? Number(values.merchandiserId) : null,
-            merchandiser_2_id: values.merchandiser2Id ? Number(values.merchandiser2Id) : null,
             designer_id: values.designerId ? Number(values.designerId) : null,
-            designer_2_id: values.designer2Id ? Number(values.designer2Id) : null,
             required_by_date: orNull(values.requiredBy),
-            priority: (values.priority || "Normal") as SamplePriority,
-            yarn_position: orNull(values.yarnPosition),
-            trims_position: orNull(values.trimsPosition),
             remarks: orNull(values.remarks),
           })
 
@@ -1184,9 +1100,24 @@ export function SampleRoundsPage() {
           }
 
           const opened = result.data
-
           setOpenModalVisible(false)
-          toast.success(`Round ${opened.round.round_number} opened.`)
+
+          // Opened to be made: it goes straight to whoever makes this phase —
+          // the designers for a new idea.
+          const maker: SampleCustody = opened.round.phase_made_by === "Designer" ? "Designer" : "Sample Section"
+          const sent = await handOver({
+            id: opened.round.sample_round_id,
+            to: maker,
+            receivedBy: values.designerId ? Number(values.designerId) : undefined,
+          })
+
+          if ("error" in sent) {
+            toast.warning(
+              `Round ${opened.round.round_number} opened, but it could not be passed on: ${messageOf(sent.error, "try Pass on from the list.")}`
+            )
+          } else {
+            toast.success(`Round ${opened.round.round_number} opened and sent to ${maker.toLowerCase()}.`)
+          }
 
           // Unlimited rounds, but a style well past the usual range deserves
           // someone's attention.
@@ -1362,17 +1293,17 @@ export function SampleRoundsPage() {
         open={decisionFor !== null}
         title={
           decisionFor?.decision === "Approved"
-            ? "Record the Buyer's Approval"
+            ? `Confirm ${decisionFor.round.style_no ?? "the sample"} · Round ${decisionFor.round.round_number}?`
             : "Record the Buyer's Rejection"
         }
         description={
           decisionFor?.decision === "Approved"
-            ? "An approved round is what releases the bulk order for this style."
+            ? "The buyer has approved this sample. Confirming closes the round and releases the bulk order for this style."
             : "A rejection opens the next round automatically. Say what they asked to change."
         }
         fields={decisionFields}
         register={decisionForm.register}
-        submitLabel={decisionFor?.decision === "Approved" ? "Approve" : "Reject"}
+        submitLabel={decisionFor?.decision === "Approved" ? "Yes, confirm" : "Reject"}
         onClose={() => setDecisionFor(null)}
         onReset={() => decisionForm.reset(emptyDecisionForm)}
         onSubmit={decisionForm.handleSubmit(async (values) => {
@@ -1402,7 +1333,7 @@ export function SampleRoundsPage() {
               `Recorded. Round ${decided.nextRound.round_number} opened for the next sample.`
             )
           } else {
-            toast.success("Approved. The bulk order can now be confirmed.")
+            toast.success("Sample confirmed. The bulk order can now go ahead.")
           }
 
           if (decided.warning) {

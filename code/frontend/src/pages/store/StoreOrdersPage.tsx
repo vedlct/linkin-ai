@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form"
 import { toast } from "sonner"
 
 import { DataTable } from "@/components/shared/data-table"
+import { DepartmentOrderBoard } from "@/components/shared/department-progress"
 import { EmptyState } from "@/components/shared/empty-state"
 import { LoadingState } from "@/components/shared/loading-state"
 import { MetricCard } from "@/components/shared/metric-card"
@@ -191,6 +192,8 @@ export function StoreOrdersPage() {
         description="Every order's trims: what has arrived, what has gone to the floors, and what is left."
       />
 
+      <DepartmentOrderBoard block="store" />
+
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="Orders" value={String(totals.orders)} icon={ClipboardList} />
         <MetricCard label="Received" value={qty(totals.received)} />
@@ -202,7 +205,7 @@ export function StoreOrdersPage() {
         filters={["All orders", "In stock", "Nothing arrived", "Overdue"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by order, buyer, style or supplier"
+        searchPlaceholder="Search by PO, buyer, style or supplier"
         searchValue={search}
         onSearchChange={setSearch}
         compact

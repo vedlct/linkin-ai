@@ -98,4 +98,9 @@ class StockItem extends BaseModel
     {
         return $this->belongsTo(UnitOfMeasure::class, 'uom_id', 'uom_id');
     }
+
+    public function order()
+    {
+        return $this->belongsTo(PurchaseOrder::class, 'po_id', 'po_id');
+    }
 }

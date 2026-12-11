@@ -117,7 +117,9 @@ export function YarnRequestsPage() {
         required: true,
         section: "What it is for",
         options: (orders.data ?? []).map((order) => ({
-          label: [order.poNumber, order.style].filter(Boolean).join(" · "),
+          label: [order.poNumber, order.styleNo && order.styleNo !== order.poNumber ? order.styleNo : null, order.style, order.buyer]
+              .filter(Boolean)
+              .join(" · "),
           value: order.id,
         })),
       },

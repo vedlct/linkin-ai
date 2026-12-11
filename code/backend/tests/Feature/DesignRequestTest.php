@@ -86,7 +86,7 @@ class DesignRequestTest extends TestCase
         );
 
         $this->assertSame(
-            'module_forbidden',
+            'read_only',
             $response->json('error.code'),
             'It is merchandising\'s order, and they answer for the figures.'
         );
@@ -245,7 +245,7 @@ class DesignRequestTest extends TestCase
             $this->as($this->designToken)
         );
 
-        $this->assertSame('module_forbidden', $response->json('error.code'));
+        $this->assertSame('read_only', $response->json('error.code'));
     }
 
     public function test_only_a_submitted_sheet_is_approved(): void

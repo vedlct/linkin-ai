@@ -109,12 +109,59 @@ abstract class TestCase extends BaseTestCase
      */
     protected function unique(): string
     {
-        return strtoupper(Str::random(6));
+        // Random alone is not enough: the test database is not emptied between
+        // runs, so a thousand runs of the suite leave a thousand buyers named
+        // TB-XXXXXX behind, and two of them eventually match. The counter makes
+        // a repeat impossible within a run; the random part keeps runs apart.
+        static $drawn = 0;
+
+        return strtoupper(Str::random(4).base_convert((string) (++$drawn + (int) (microtime(true) * 10) % 1000000), 10, 36));
     }
 
     /**
      * A buyer nobody else's test is using.
      */
+    /**
+     * Design fills in an order's consumption sheet and hands it over — which
+     * is what completes Design.
+     */
+    protected function submitConsumptionSheet(int $poId, string $designToken): void
+    {
+        $requestId = \Illuminate\Support\Facades\DB::table('design_consumption_requests')
+            ->where('po_id', $poId)->where('is_current', 1)->value('request_id');
+        $material = \Illuminate\Support\Facades\DB::table('materials')->orderBy('material_id')->first(['material_id', 'uom_id']);
+
+        $this->putJson("/api/v1/design-requests/{$requestId}/lines", ['lines' => [[
+            'material_id' => $material->material_id,
+            'uom_id' => $material->uom_id,
+            'yarn_count' => '2/32 Nm',
+            // A line for one size and colour, as Design often writes them: the
+            // sheet has to read back with both.
+            'size_id' => \Illuminate\Support\Facades\DB::table('sizes')->orderBy('size_id')->value('size_id'),
+            'colour_id' => \Illuminate\Support\Facades\DB::table('colours')->orderBy('colour_id')->value('colour_id'),
+            'consumption_per_unit' => 0.45,
+            'wastage_pct' => 5,
+        ]]], $this->as($designToken))->assertOk();
+
+        $this->postJson("/api/v1/design-requests/{$requestId}/submit", [], $this->as($designToken))->assertOk();
+    }
+
+    /** Merchandising approves the sheet — which sends the order to Yarn. */
+    protected function approveConsumptionSheet(int $poId, string $merchToken): void
+    {
+        $requestId = \Illuminate\Support\Facades\DB::table('design_consumption_requests')
+            ->where('po_id', $poId)->where('is_current', 1)->value('request_id');
+
+        $this->postJson("/api/v1/design-requests/{$requestId}/approve", [], $this->as($merchToken))->assertOk();
+    }
+
+    protected function statusCodeOf(int $poId): ?string
+    {
+        return \Illuminate\Support\Facades\DB::table('purchase_orders as po')
+            ->join('po_statuses as s', 's.status_id', '=', 'po.status_id')
+            ->where('po.po_id', $poId)->value('s.status_code');
+    }
+
     protected function makeBuyer(?int $companyId = 1): int
     {
         $code = 'TB-'.$this->unique();

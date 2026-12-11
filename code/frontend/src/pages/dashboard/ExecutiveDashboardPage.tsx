@@ -66,7 +66,7 @@ const roleDashboardContent = {
       "The order book: what is open, what is late, and what is still waiting to be read in.",
     quickActions: [
       { label: "The order book", note: "Every order, and what its yarn and trims are doing.", to: "/merchandise/master-excel" },
-      { label: "Read a buyer PO", note: "Turn a buyer's sheet into an order without retyping it.", to: "/merchandise/po-documents" },
+      { label: "Read a buyer PO", note: "Turn a buyer's sheet into an order without retyping it.", to: "/merchandise/my-po?upload=1" },
       { label: "Where orders are standing", note: "Which department has to move next on each one.", to: "/merchandise/dashboard" },
     ],
   },
@@ -136,6 +136,68 @@ const roleDashboardContent = {
       { label: "Requirements", note: "What an order needs, and what stock already covers.", to: "/sourcing/requirements" },
       { label: "Performa invoices", note: "The supplier's committed price, raised and tracked.", to: "/sourcing/invoices" },
       { label: "Supplier orders", note: "What has actually been bought against the requirements.", to: "/sourcing/dashboard" },
+    ],
+  },
+  production_user: {
+    title: "Production dashboard",
+    description:
+      "All three floors: what is knitting, what is linking, what is being packed, and what each floor has handed on.",
+    quickActions: [
+      { label: "Knitting", note: "Daily progress against the plan, machine by machine.", to: "/production/knitting" },
+      { label: "Linking", note: "What came down from knitting, and what has gone on.", to: "/production/linking" },
+      { label: "Finishing", note: "Packing, and the orders ready to leave.", to: "/production/finishing" },
+      { label: "Floor hand-overs", note: "What one floor passed to the next, and what is still on it.", to: "/production/transfers" },
+    ],
+  },
+  knitting_user: {
+    title: "Knitting dashboard",
+    description:
+      "The knitting floor: the plan, what the store has issued, and the pieces off the machines today.",
+    quickActions: [
+      { label: "Daily progress", note: "Today's production, entered against the order.", to: "/production/knitting/daily" },
+      { label: "Planning", note: "Which machines are on which order this week.", to: "/production/knitting/planning" },
+      { label: "Store requisition", note: "Ask the store for the yarn the plan needs.", to: "/production/knitting/requisition" },
+      { label: "Hand over to linking", note: "Pass finished panels down, counted.", to: "/production/transfers" },
+    ],
+  },
+  linking_user: {
+    title: "Linking dashboard",
+    description:
+      "What knitting has sent down, what has been linked, and what goes on to finishing.",
+    quickActions: [
+      { label: "Linking floor", note: "The orders on the floor and where each stands.", to: "/production/linking" },
+      { label: "Store requisition", note: "Trims and thread against the running orders.", to: "/production/linking/requisition" },
+      { label: "Hand over to finishing", note: "Pass linked garments on, counted.", to: "/production/transfers" },
+    ],
+  },
+  finishing_user: {
+    title: "Finishing dashboard",
+    description:
+      "Finishing and packing, and the orders that leave from here.",
+    quickActions: [
+      { label: "Finishing floor", note: "What is being finished and packed now.", to: "/production/finishing" },
+      { label: "Store issue log", note: "Cartons, polybags and labels taken from the store.", to: "/production/finishing/issuance" },
+      { label: "Stock ledger", note: "Every movement on and off the floors.", to: "/production/ledger" },
+    ],
+  },
+  sample_user: {
+    title: "Sample dashboard",
+    description:
+      "The sample room: rounds opened for the buyer, what has gone out and what has come back approved.",
+    quickActions: [
+      { label: "Sample rounds", note: "Open a round, record what was sent and what the buyer said.", to: "/sample/rounds" },
+      { label: "Sample cycle", note: "Development to fit to PP, one style at a time.", to: "/sample/cycle" },
+      { label: "Status board", note: "Every style waiting on the buyer, in one list.", to: "/sample/status-board" },
+    ],
+  },
+  planning_user: {
+    title: "Planning dashboard",
+    description:
+      "Machine minutes against what has been booked, and the master schedule the factory runs on.",
+    quickActions: [
+      { label: "Planning board", note: "Booked minutes against capacity, by gauge and month.", to: "/capacity/planning" },
+      { label: "Production dashboard", note: "The GM's month: capacity, pipeline, yarn risk, shipment.", to: "/management/production-dashboard" },
+      { label: "Pre-booking", note: "Machine time held for orders not yet received.", to: "/merchandise/pre-booking" },
     ],
   },
 } satisfies Record<DepartmentDashboardRole, DepartmentDashboardContent>

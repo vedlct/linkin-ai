@@ -11,6 +11,7 @@ import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { cn } from "@/lib/utils"
 import { useGetYarnInventoryQuery, type YarnInventoryRow } from "@/services/linkin-api"
 import type { DataTableColumn } from "@/types/data-table"
+import { poNumbersOf } from "@/lib/po-search"
 
 import { dash, kg, messageOf, num, shortDate, text } from "./yarn-format"
 
@@ -57,6 +58,7 @@ export function YarnStorePage() {
         text(row, "lot_no"),
         text(row, "colour_name"),
         text(row, "supplier_name"),
+        ...poNumbersOf(row),
       ]
         .join(" ")
         .toLowerCase()
@@ -259,7 +261,7 @@ export function YarnStorePage() {
         filters={["In stock", "All lots", "Below reorder", "Reserved"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by yarn, lot, colour or supplier"
+        searchPlaceholder="Search by PO, yarn, lot, colour or supplier"
         searchValue={search}
         onSearchChange={setSearch}
         compact

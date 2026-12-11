@@ -8,6 +8,7 @@ use App\Support\ActingContext;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -34,9 +35,9 @@ class NotificationController extends Controller
         ]);
 
         $rows = $this->mine()
-            ->when($filters['unread_only'] ?? false, fn ($q) => $q->unread())
+            ->when($filters['unread_only'] ?? false, fn ($q) => $q->having('seen', 0))
             ->when($filters['category'] ?? null, fn ($q, $v) => $q->where('category', $v))
-            ->orderByDesc('notification_id')
+            ->orderByDesc('notifications.notification_id')
             ->limit($filters['limit'] ?? 50)
             ->get();
 
@@ -51,8 +52,9 @@ class NotificationController extends Controller
             // Where clicking it should go. Null where the alert is its own
             // whole story.
             'link_url' => $alert->link_url,
-            'is_read' => (bool) $alert->is_read,
-            'read_at' => $alert->read_at?->toIso8601String(),
+            // Read by this person — not by whoever else shares their role.
+            'is_read' => (bool) $alert->seen,
+            'read_at' => $alert->seen_at ? Carbon::parse($alert->seen_at)->toIso8601String() : null,
             'created_at' => $alert->created_at?->toIso8601String(),
             // Addressed to a role rather than to this person: somebody else may
             // answer it first, and the screen can say so.
@@ -68,52 +70,109 @@ class NotificationController extends Controller
      */
     public function unreadCount(): JsonResponse
     {
-        $unread = $this->mine()->unread()->get(['notification_type', 'category']);
+        $unread = $this->mine()->having('seen', 0)->get();
 
         return ApiResponse::ok([
             'unread' => $unread->count(),
             // What is actually wrong, as opposed to what merely happened.
             'urgent' => $unread->whereIn('notification_type', ['danger', 'warning'])->count(),
             // Cast to an object so an empty tally serialises as {} rather than
-            // [] — the client reads it as a map either way, and a JSON array
-            // where a map is expected is a lie that only shows itself when
-            // there is nothing to report.
+            // [] — the client reads it as a map either way.
             'by_category' => (object) $unread->groupBy('category')->map->count()->all(),
         ]);
     }
 
     /**
-     * Mark one read.
+     * Mark one read — for this person only.
      *
      * Scoped through the same question that decides what may be seen, so an
      * alert addressed to somebody else cannot be dismissed by guessing its id.
      */
     public function markRead(int $id): JsonResponse
     {
-        $alert = $this->mine()->whereKey($id)->first();
+        $alert = $this->mine()->where('notifications.notification_id', $id)->first();
 
         if (! $alert) {
             return ApiResponse::error('not_found', 'No such notification.', 404);
         }
 
-        if (! $alert->is_read) {
-            $alert->forceFill(['is_read' => 1, 'read_at' => now()])->save();
-        }
+        $this->note([(int) $alert->notification_id], read: true);
 
         return ApiResponse::ok(['id' => $alert->notification_id, 'is_read' => true]);
     }
 
     public function markAllRead(): JsonResponse
     {
-        $ids = $this->mine()->unread()->pluck('notification_id');
+        $ids = $this->mine()->having('seen', 0)->get()->pluck('notification_id')->map(fn ($id) => (int) $id)->all();
 
-        if ($ids->isNotEmpty()) {
-            Notification::query()
-                ->whereIn('notification_id', $ids)
-                ->update(['is_read' => 1, 'read_at' => now()]);
+        $this->note($ids, read: true);
+
+        return ApiResponse::ok(['marked' => count($ids)]);
+    }
+
+    /**
+     * Clear one from this person's bell. The alert stays in the record, and
+     * on everybody else's bell.
+     */
+    public function clear(int $id): JsonResponse
+    {
+        $alert = $this->mine()->where('notifications.notification_id', $id)->first();
+
+        if (! $alert) {
+            return ApiResponse::error('not_found', 'No such notification.', 404);
         }
 
-        return ApiResponse::ok(['marked' => $ids->count()]);
+        $this->note([(int) $alert->notification_id], read: true, clear: true);
+
+        return ApiResponse::ok(['id' => $alert->notification_id, 'cleared' => true]);
+    }
+
+    /** Clear everything on this person's bell. */
+    public function clearAll(): JsonResponse
+    {
+        $ids = $this->mine()->get()->pluck('notification_id')->map(fn ($id) => (int) $id)->all();
+
+        $this->note($ids, read: true, clear: true);
+
+        return ApiResponse::ok(['cleared' => count($ids)]);
+    }
+
+    /**
+     * Record, for this person, that they read or cleared these alerts.
+     *
+     * @param  array<int, int>  $ids
+     */
+    private function note(array $ids, bool $read = false, bool $clear = false): void
+    {
+        if ($ids === []) {
+            return;
+        }
+
+        $userId = (int) ActingContext::userId();
+        $now = now();
+
+        foreach (array_chunk($ids, 500) as $chunk) {
+            DB::table('notification_reads')->upsert(
+                array_map(fn ($id) => [
+                    'notification_id' => $id,
+                    'user_id' => $userId,
+                    'read_at' => $read ? $now : null,
+                    'cleared_at' => $clear ? $now : null,
+                ], $chunk),
+                ['notification_id', 'user_id'],
+                // Reading again never un-clears.
+                array_values(array_filter([
+                    $read ? 'read_at' : null,
+                    $clear ? 'cleared_at' : null,
+                ]))
+            );
+
+            // An alert addressed to this person alone keeps its own flag too.
+            if ($read) {
+                Notification::query()->whereIn('notification_id', $chunk)->where('user_id', $userId)
+                    ->where('is_read', 0)->update(['is_read' => 1, 'read_at' => $now]);
+            }
+        }
     }
 
     // ------------------------------------------------------------ the rules
@@ -180,11 +239,20 @@ class NotificationController extends Controller
      */
     private function mine()
     {
-        return Notification::query()->for(
-            ActingContext::userId(),
-            $this->actingRoleId(),
-            ActingContext::companyId(),
-        );
+        $userId = (int) ActingContext::userId();
+
+        // What this person has done with each: read it, cleared it. A role
+        // alert read before each person kept their own counts as read.
+        return Notification::query()
+            ->for($userId, $this->actingRoleId(), ActingContext::companyId())
+            ->leftJoin('notification_reads as mine', function ($join) use ($userId) {
+                $join->on('mine.notification_id', '=', 'notifications.notification_id')
+                    ->where('mine.user_id', '=', $userId);
+            })
+            ->whereNull('mine.cleared_at')
+            ->select('notifications.*')
+            ->selectRaw('IF(notifications.is_read = 1 OR mine.read_at IS NOT NULL, 1, 0) AS seen')
+            ->selectRaw('COALESCE(mine.read_at, notifications.read_at) AS seen_at');
     }
 
     private function actingRoleId(): ?int

@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BWSL &amp; DSIL — Production Dashboard Data | 28 Aug 2026</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<style>
+  :root{
+    --ink:#1B2530;
+    --ink-soft:#4A5866;
+    --paper:#F3F1EA;
+    --panel:#FFFFFF;
+    --line:#DCD8CC;
+    --navy:#1F3B4D;
+    --navy-deep:#152A38;
+    --teal:#2E6E6A;
+    --amber:#B8823A;
+    --red:#A63D3D;
+    --green:#3E7A55;
+    --mono: 'IBM Plex Mono', monospace;
+    --sans: 'IBM Plex Sans', sans-serif;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    line-height:1.5;
+  }
+  .wrap{max-width:1080px; margin:0 auto; padding:48px 28px 90px;}
+
+  header.masthead{
+    border-bottom:3px solid var(--navy);
+    padding-bottom:22px;
+    margin-bottom:38px;
+    display:flex;
+    justify-content:space-between;
+    align-items:flex-end;
+    gap:20px;
+    flex-wrap:wrap;
+  }
+  header.masthead .title-block h1{
+    font-size:26px;
+    font-weight:700;
+    margin:0 0 6px;
+    color:var(--navy-deep);
+    letter-spacing:-0.01em;
+  }
+  header.masthead .title-block p{
+    margin:0;
+    font-size:13.5px;
+    color:var(--ink-soft);
+  }
+  header.masthead .meta{
+    font-family:var(--mono);
+    font-size:12px;
+    color:var(--ink-soft);
+    text-align:right;
+  }
+  header.masthead .meta strong{color:var(--navy-deep);}
+
+  section{margin-bottom:46px;}
+  section h2{
+    font-size:12.5px;
+    font-weight:600;
+    color:var(--navy);
+    margin:0 0 4px;
+    display:flex;
+    align-items:baseline;
+    gap:10px;
+  }
+  section h2 .num{
+    font-family:var(--mono);
+    font-size:12px;
+    background:var(--navy);
+    color:#fff;
+    width:20px; height:20px;
+    border-radius:4px;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    flex:none;
+  }
+  section .desc{
+    font-size:13px;
+    color:var(--ink-soft);
+    margin:0 0 16px 30px;
+    max-width:640px;
+  }
+  section .body{margin-left:30px;}
+
+  .panel{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-radius:6px;
+    padding:20px 22px;
+  }
+
+  .kpi-row{display:grid; grid-template-columns:repeat(4,1fr); gap:14px;}
+  .kpi{
+    background:var(--panel);
+    border:1px solid var(--line);
+    border-left:3px solid var(--navy);
+    border-radius:4px;
+    padding:12px 14px;
+  }
+  .kpi.warn{border-left-color:var(--amber);}
+  .kpi.bad{border-left-color:var(--red);}
+  .kpi.good{border-left-color:var(--green);}
+  .kpi .label{font-size:11px; color:var(--ink-soft); margin:0 0 4px;}
+  .kpi .value{font-family:var(--mono); font-size:22px; font-weight:600; margin:0; color:var(--navy-deep);}
+
+  .bar-row{display:flex; flex-direction:column; gap:12px;}
+  .bar-item .top{display:flex; justify-content:space-between; font-size:12.5px; margin-bottom:5px;}
+  .bar-item .top span:first-child{color:var(--ink);}
+  .bar-item .top span:last-child{font-family:var(--mono); font-weight:600;}
+  .bar-track{background:#E9E5D8; border-radius:99px; height:9px; overflow:hidden;}
+  .bar-fill{height:100%; border-radius:99px; background:var(--navy);}
+  .bar-fill.over{background:var(--red);}
+  .bar-fill.warn{background:var(--amber);}
+
+  .alert{
+    display:flex; justify-content:space-between; align-items:center;
+    padding:9px 14px; border-radius:4px; margin-bottom:8px;
+    background:#FBF7EE; border-left:3px solid var(--amber);
+    font-size:13px;
+  }
+  .alert.high{border-left-color:var(--red); background:#FBF0EE;}
+  .alert .count{font-family:var(--mono); font-weight:600; color:var(--red);}
+  .alert.high .count{color:var(--red);}
+  .alert:not(.high) .count{color:var(--amber);}
+
+  table{
+    width:100%;
+    border-collapse:collapse;
+    font-size:12.5px;
+  }
+  table.data th, table.data td{
+    padding:7px 10px;
+    text-align:right;
+    border-bottom:1px solid var(--line);
+    font-family:var(--mono);
+    white-space:nowrap;
+  }
+  table.data th:first-child, table.data td:first-child{
+    text-align:left;
+    font-family:var(--sans);
+    font-weight:500;
+  }
+  table.data thead th{
+    background:var(--navy);
+    color:#fff;
+    font-family:var(--sans);
+    font-weight:600;
+    font-size:11.5px;
+    border-bottom:none;
+  }
+  table.data tbody tr:nth-child(even){background:#FAF8F2;}
+  table.data tfoot td{
+    font-weight:700;
+    border-top:2px solid var(--navy);
+    background:#EFEBDD;
+  }
+  .scrollx{overflow-x:auto; border:1px solid var(--line); border-radius:6px;}
+
+  .chart-box{position:relative; width:100%; height:230px;}
+  .two-col{display:grid; grid-template-columns:1fr 1fr; gap:16px;}
+
+  .note{
+    font-size:12px;
+    color:var(--ink-soft);
+    background:#EFEBDD;
+    border-left:3px solid var(--ink-soft);
+    padding:9px 13px;
+    border-radius:4px;
+    margin-top:14px;
+  }
+  .note.caution{border-left-color:var(--red); color:#6B2C2C; background:#FBEFEE;}
+  .note strong{color:var(--ink);}
+
+  footer{
+    margin-top:60px;
+    padding-top:20px;
+    border-top:1px solid var(--line);
+    font-size:11.5px;
+    color:var(--ink-soft);
+    font-family:var(--mono);
+  }
+
+  @media(max-width:720px){
+    .kpi-row{grid-template-columns:repeat(2,1fr);}
+    .two-col{grid-template-columns:1fr;}
+    section .desc, section .body{margin-left:0;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <div class="title-block">
+      <h1>Production Dashboard — Reference Data</h1>
+      <p>Best Wool Sweaters Ltd. &amp; Dynamic Sweater Industries Ltd. — extracted from MASTER_SCHEDULE_OF_2026</p>
+    </div>
+    <div class="meta">
+      Source file update: <strong>28 Aug 2026, 20:05</strong><br>
+      Snapshot month: <strong>August 2026</strong>
+    </div>
+  </header>
+
+  <!-- 1. CAPACITY VS BOOKING -->
+  <section>
+    <h2><span class="num">1</span>Capacity vs booking — August 2026</h2>
+    <p class="desc">Booked minutes as a share of monthly capacity minutes, by gauge. Source: <em>ORDER BOOKING SUMMARY OF 2026</em>, rows 11–16 (capacity) and rows 27–40 (booked, Aug column).</p>
+    <div class="body panel">
+      <div class="bar-row">
+        <div class="bar-item">
+          <div class="top"><span>3 GG</span><span>16.0%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:16%"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="top"><span>Multi (5+7 GG)</span><span>125.7%</span></div>
+          <div class="bar-track"><div class="bar-fill over" style="width:100%"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="top"><span>9 GG</span><span>86.8%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:86.8%"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="top"><span>12 GG</span><span>94.4%</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:94.4%"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="top"><span><strong>Overall</strong></span><span>103.8%</span></div>
+          <div class="bar-track"><div class="bar-fill over" style="width:100%"></div></div>
+        </div>
+      </div>
+      <div class="note caution"><strong>Multi (5+7GG)</strong> is 25.8M minutes over its monthly capacity; overall booking exceeds total capacity by 2,523,067 minutes this month (matches the sheet's own "LESS/MORE MIN/MON" column).</div>
+    </div>
+  </section>
+
+  <!-- 2. ORDER PIPELINE -->
+  <section>
+    <h2><span class="num">2</span>Order pipeline — August order lines</h2>
+    <p class="desc">Counted from <em>AUGUST 2026</em> sheet, column M (PROD STATUS) and red cell-fill (cancelled flag). 225 total order lines; 22 "pre-booking" placeholder rows excluded.</p>
+    <div class="body">
+      <div class="kpi-row">
+        <div class="kpi"><p class="label">Pre-booked / not started</p><p class="value">1</p></div>
+        <div class="kpi warn"><p class="label">In production</p><p class="value">54</p></div>
+        <div class="kpi good"><p class="label">Closed / shipped</p><p class="value">131</p></div>
+        <div class="kpi bad"><p class="label">Cancelled</p><p class="value">39</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. YARN RISK -->
+  <section>
+    <h2><span class="num">3</span>Yarn risk alerts</h2>
+    <p class="desc">Style rows where the proposed inspection date (col F) has passed or is within 14 days, but local/imported yarn (col G/H) is not yet marked in-house. Reference date: 28 Aug 2026.</p>
+    <div class="body panel">
+      <div class="alert high"><span>Inspection date passed, yarn still not in-house</span><span class="count">13 styles</span></div>
+      <div class="alert"><span>Inspection within 14 days, yarn still not in-house</span><span class="count">4 styles</span></div>
+      <div class="note">Definition of "inspection date" is inferred (pre-shipment/final inspection) — not explicitly labelled in the source file. Confirm with the merchandising team before wiring this into the ERP.</div>
+    </div>
+  </section>
+
+  <!-- 4. EXPORT TREND -->
+  <section>
+    <h2><span class="num">4</span>Shipped value trend — Jan to Aug 2026</h2>
+    <p class="desc">Source: <em>BWSL&amp;DISL PROD SUMMERY OF 2026</em> → Export Summary table, "SHIPPED VALUE" column. Raw figures, no calculation.</p>
+    <div class="body panel">
+      <div class="chart-box"><canvas id="exportChart"></canvas></div>
+    </div>
+  </section>
+
+  <!-- 5 & 6 side by side -->
+  <div class="two-col">
+    <section style="margin-bottom:0;">
+      <h2><span class="num">5</span>Top buyers — YTD qty</h2>
+      <p class="desc">Same summary sheet, buyer-wise table, "TOTAL QTY" column (Jan–Aug).</p>
+      <div class="body panel">
+        <div class="chart-box" style="height:210px;"><canvas id="buyerChart"></canvas></div>
+      </div>
+    </section>
+
+    <section style="margin-bottom:0;">
+      <h2><span class="num">6</span>Machine share in production</h2>
+      <p class="desc">Source: <em>CAPACITY</em> sheet — Production MC ÷ Total MC, factory-wise.</p>
+      <div class="body panel">
+        <div class="bar-row">
+          <div class="bar-item">
+            <div class="top"><span>Best Wool</span><span>88.0%</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:88%; background:var(--teal);"></div></div>
+          </div>
+          <div class="bar-item">
+            <div class="top"><span>Surabari</span><span>97.9%</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:97.9%; background:var(--teal);"></div></div>
+          </div>
+          <div class="bar-item">
+            <div class="top"><span>Dynamic</span><span>97.4%</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:97.4%; background:var(--teal);"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 7. SAMPLE MODULE -->
+  <section>
+    <h2><span class="num">7</span>Sample module</h2>
+    <p class="desc">No dedicated sample-tracking data exists in this file (no sample dispatch/approval dates). Only machine allocation and time spent are available.</p>
+    <div class="body">
+      <div class="scrollx">
+        <table class="data">
+          <thead>
+            <tr><th>Factory</th><th>Sample MC</th><th>Production MC</th><th>Total MC</th><th>Sample share</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Best Wool</td><td>148</td><td>1,085</td><td>1,233</td><td>12.0%</td></tr>
+            <tr><td>Surabari</td><td>9</td><td>418</td><td>427</td><td>2.1%</td></tr>
+            <tr><td>Dynamic</td><td>11</td><td>410</td><td>421</td><td>2.6%</td></tr>
+          </tbody>
+          <tfoot>
+            <tr><td>Overall</td><td>168</td><td>1,913</td><td>2,081</td><td>8.1%</td></tr>
+          </tfoot>
+        </table>
+      </div>
+      <p class="desc" style="margin:14px 0 4px;">August 2026 sample/costing minutes (column V, "SMPL/COSTING MIN") summed across all order lines:</p>
+      <div class="kpi-row" style="grid-template-columns:1fr;">
+        <div class="kpi"><p class="label">Total SMPL/COSTING MIN — August 2026</p><p class="value">15,402 min</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. MONTH x GAUGE PRODUCTION MINUTES -->
+  <section>
+    <h2><span class="num">8</span>Month &amp; gauge-wise production minutes</h2>
+    <p class="desc">Style/order-row level sums from each monthly sheet (columns D = GG, E = Order Qty, Y = TTL MIN- ORD/STYLE) — not the pre-built summary rows. "Min" = total production minutes for that gauge that month; "Avg" = min per piece (Min ÷ Qty).</p>
+    <div class="body">
+      <div class="scrollx">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>Month</th>
+              <th>3GG Min</th><th>3GG Avg</th>
+              <th>5GG Min</th><th>5GG Avg</th>
+              <th>7GG Min</th><th>7GG Avg</th>
+              <th>9GG Min</th><th>9GG Avg</th>
+              <th>12GG Min</th><th>12GG Avg</th>
+            </tr>
+          </thead>
+          <tbody id="ggTableBody"></tbody>
+        </table>
+      </div>
+      <div class="note caution">March's 3GG figure (775,824 min / 16,896 pcs) and October's 12GG figure differ slightly from the pre-built summary sheet — this table is computed directly from style rows, not the sheet's own summary formulas. Worth reconciling with the production team before this becomes a live ERP feed.</div>
+    </div>
+  </section>
+
+  <footer>
+    Compiled from MASTER_SCHEDULE_OF_2026__UPDATE_DATED_28_08_2026.xlsx — every figure above traces to a specific sheet/column noted in each section. Percentages and averages are calculated from raw sheet values; nothing is estimated or invented.
+  </footer>
+
+</div>
+
+<script>
+// ---- Export value trend ----
+new Chart(document.getElementById('exportChart'), {
+  type: 'line',
+  data: {
+    labels: ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug'],
+    datasets: [{
+      label: 'Shipped value ($M)',
+      data: [5.11,2.50,1.92,5.28,13.43,18.51,14.50,7.40],
+      borderColor: '#1F3B4D',
+      backgroundColor: 'rgba(31,59,77,0.08)',
+      borderWidth: 2.5,
+      fill: true,
+      tension: 0.3,
+      pointRadius: 3,
+      pointBackgroundColor: '#1F3B4D'
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display:false } },
+    scales: {
+      y: { ticks: { callback: (v)=>'$'+v+'M' }, grid: { color:'#E9E5D8' } },
+      x: { grid: { display:false } }
+    }
+  }
+});
+
+// ---- Top buyers ----
+new Chart(document.getElementById('buyerChart'), {
+  type: 'bar',
+  data: {
+    labels: ['Celio','Terranova','MGF','El Corte','Bestseller'],
+    datasets: [{
+      data: [0.42,0.66,0.67,0.77,4.86],
+      backgroundColor: '#2E6E6A',
+      borderRadius: 3
+    }]
+  },
+  options: {
+    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display:false } },
+    scales: {
+      x: { ticks: { callback: (v)=>v+'M' }, grid: { color:'#E9E5D8' } },
+      y: { grid: { display:false } }
+    }
+  }
+});
+
+// ---- Month x Gauge table ----
+const ggData = [
+  ["JAN", null, null, 2162304, 54.6, 6502450, 47.2, 2154564, 63.3, 39712390, 68.2],
+  ["FEB", null, null, 329000, 35.0, 9913652, 44.8, 688744, 63.6, 40076802, 66.0],
+  ["MAR", 775824, 45.9, 180000, 72.0, 22884507, 38.6, 451788, 66.7, 57164807, 66.4],
+  ["APR", null, null, 811918, 51.1, 29707842, 46.9, 143000, 71.5, 66731113, 72.2],
+  ["MAY", 200440, 54.8, 3568932, 50.0, 24990953, 43.9, 1373490, 63.4, 28908825, 73.1],
+  ["JUN", 1378095, 54.4, 2833696, 56.8, 42549697, 47.4, 528600, 58.1, 49420239, 72.3],
+  ["JUL", 524975, 63.5, 10279042, 63.7, 36720119, 50.1, 3136860, 77.1, 36285059, 69.0],
+  ["AUG", 154176, 48.0, 8004989, 59.7, 20550415, 51.7, 1965218, 111.4, 37502429, 78.4],
+  ["SEP", 1325400, 77.4, 3811568, 65.6, 20456305, 50.1, 3002520, 77.4, 42812885, 75.5],
+  ["OCT", null, null, 2396860, 56.9, 14225700, 51.6, 2999696, 64.9, 47044786, 73.1],
+  ["NOV", null, null, 235180, 44.0, 5295855, 38.8, 4479438, 67.4, 42726747, 67.2],
+  ["DEC", null, null, null, null, 636018, 44.9, 3710443, 58.4, 40212838, 65.2]
+];
+const fmt = (n) => n === null ? "—" : Number(n).toLocaleString('en-US');
+const fmtAvg = (n) => n === null ? "—" : Number(n).toFixed(1);
+const tbody = document.getElementById('ggTableBody');
+ggData.forEach(row => {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td>${row[0]}</td>
+    <td>${fmt(row[1])}</td><td>${fmtAvg(row[2])}</td>
+    <td>${fmt(row[3])}</td><td>${fmtAvg(row[4])}</td>
+    <td>${fmt(row[5])}</td><td>${fmtAvg(row[6])}</td>
+    <td>${fmt(row[7])}</td><td>${fmtAvg(row[8])}</td>
+    <td>${fmt(row[9])}</td><td>${fmtAvg(row[10])}</td>`;
+  tbody.appendChild(tr);
+});
+</script>
+
+</body>
+</html>

@@ -163,7 +163,8 @@ class StoreController extends Controller
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(function ($w) use ($v) {
                 $w->where('receipt_no', 'like', "%{$v}%")
                     ->orWhere('challan_no', 'like', "%{$v}%")
-                    ->orWhere('batch_number', 'like', "%{$v}%");
+                    ->orWhere('batch_number', 'like', "%{$v}%")
+                    ->orWhereHas('order', fn ($o) => $o->where('po_number', 'like', "%{$v}%"));
             }))
             ->orderByDesc('receipt_id')
             ->paginate($filters['per_page'] ?? 100);
@@ -447,6 +448,7 @@ class StoreController extends Controller
             ->when($filters['search'] ?? null, fn ($rows, $v) => $rows->filter(function ($lot) use ($v) {
                 $haystack = strtolower(implode(' ', [
                     $lot->lot_no,
+                    $lot->order?->po_number,
                     $lot->material?->material_code,
                     $lot->material?->material_name,
                 ]));
@@ -465,6 +467,7 @@ class StoreController extends Controller
             'location_name' => $lot->location?->location_name,
             'supplier' => $lot->supplier?->supplier_name,
             'po_id' => $lot->po_id,
+            'po_number' => $lot->order?->po_number,
             'uom' => $lot->unitOfMeasure?->uom_code,
             'qty_received' => (float) $lot->qty_received,
             'qty_issued' => (float) $lot->qty_issued,
@@ -497,6 +500,7 @@ class StoreController extends Controller
                 'location:location_id,location_code,location_name',
                 'supplier:supplier_id,supplier_name',
                 'unitOfMeasure:uom_id,uom_code',
+                'order:po_id,po_number',
             ])
             ->whereIn(
                 'location_id',

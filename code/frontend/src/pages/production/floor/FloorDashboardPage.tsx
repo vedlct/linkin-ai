@@ -4,6 +4,7 @@ import { Link } from "react-router"
 
 import { DataTable } from "@/components/shared/data-table"
 import { EmptyState } from "@/components/shared/empty-state"
+import { OrdersWaitingForMe } from "@/components/shared/orders-waiting-for-me"
 import { LoadingState } from "@/components/shared/loading-state"
 import { MetricCard } from "@/components/shared/metric-card"
 import { PageHeader } from "@/components/shared/page-header"
@@ -193,6 +194,9 @@ export function FloorDashboardPage({
           ) : undefined
         }
       />
+
+      {/* The orders this floor moves on next: taken on, finished, handed to the next floor. */}
+      <OrdersWaitingForMe />
 
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <MetricCard label="Orders on the floor" value={String(totals.onTheBoard)} icon={Factory} />

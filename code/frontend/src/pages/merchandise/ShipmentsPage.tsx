@@ -26,6 +26,7 @@ import {
   type ShipmentStatus,
 } from "@/services/linkin-api"
 import type { DataTableColumn } from "@/types/data-table"
+import { poNumbersOf } from "@/lib/po-search"
 
 import { dash, messageOf, shortDate } from "../budget/budget-format"
 import { qty } from "../sourcing/sourcing-format"
@@ -101,7 +102,7 @@ export function ShipmentsPage() {
 
       if (!query) return true
 
-      return [row.shipment_no, row.buyer, row.invoice_no, row.bl_awb_no, row.container_no]
+      return [row.shipment_no, row.buyer, row.invoice_no, row.bl_awb_no, row.container_no, ...poNumbersOf(row)]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
@@ -372,7 +373,7 @@ export function ShipmentsPage() {
         filters={["Still here", "Gone", "Empty", "Everything"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by shipment, buyer, invoice, B/L or container"
+        searchPlaceholder="Search by PO, shipment, buyer, invoice, B/L or container"
         searchValue={search}
         onSearchChange={setSearch}
         compact

@@ -57,17 +57,20 @@ export function ResetPasswordPage() {
       <form onSubmit={handleSubmit(onSubmit)} className="mt-8 space-y-4">
         <input
           {...register("token", { required: true })}
+          required
           className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
         />
         <input
           type="password"
           {...register("password", { required: true })}
+          required
           placeholder="New password"
           className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
         />
         <input
           type="password"
           {...register("confirmPassword", { required: true })}
+          required
           placeholder="Confirm password"
           className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
         />

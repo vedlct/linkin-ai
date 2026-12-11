@@ -12,6 +12,7 @@ import { Link } from "react-router"
 import { EmptyState } from "@/components/shared/empty-state"
 import { LoadingState } from "@/components/shared/loading-state"
 import { MetricCard } from "@/components/shared/metric-card"
+import { OrdersWaitingForMe } from "@/components/shared/orders-waiting-for-me"
 import { PageHeader } from "@/components/shared/page-header"
 import { useGetStoreDashboardQuery } from "@/services/linkin-api"
 
@@ -131,6 +132,7 @@ export function StoreDashboardPage() {
         title="Store"
         description="Accessories and trims: what arrived, what has been checked, and what the floors are waiting for."
       />
+      <OrdersWaitingForMe />
 
       <TileSection title="Arriving" tiles={arriving} />
       <TileSection title="What the floors want" tiles={asking} />

@@ -19,6 +19,7 @@ import {
   type YarnDeliveryBatch,
 } from "@/services/linkin-api"
 import type { DataTableColumn } from "@/types/data-table"
+import { poNumbersOf } from "@/lib/po-search"
 
 import { batchTone, dash, kg, messageOf, shortDate } from "./yarn-format"
 
@@ -67,7 +68,7 @@ export function YarnInspectionPage() {
 
       if (!query) return true
 
-      return [batch.batch_number, batch.challan_no, batch.order_no, batch.supplier, batch.item_name]
+      return [batch.batch_number, batch.challan_no, batch.order_no, batch.supplier, batch.item_name, ...poNumbersOf(batch)]
         .filter(Boolean)
         .join(" ")
         .toLowerCase()
@@ -230,7 +231,7 @@ export function YarnInspectionPage() {
         filters={["Waiting", "All lots", "Accepted", "Rejected"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by lot, challan, order or supplier"
+        searchPlaceholder="Search by PO, lot, challan, order or supplier"
         searchValue={search}
         onSearchChange={setSearch}
         compact

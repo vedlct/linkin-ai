@@ -281,7 +281,7 @@ export function FloorPlanningPage({ stage }: { stage: ProductionStage }) {
         <DataTable
           columns={columns}
           data={rows}
-          searchPlaceholder="Search by order"
+          searchPlaceholder="Search by PO"
           emptyMessage="No plan matches that."
           toolbar={
             <span className="flex items-center gap-1.5 text-xs text-muted-foreground">

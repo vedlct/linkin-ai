@@ -104,7 +104,8 @@ class YarnController extends Controller
             ->when($filters['open_only'] ?? false, fn ($q) => $q->open())
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(function ($w) use ($v) {
                 $w->where('request_no', 'like', "%{$v}%")
-                    ->orWhere('yarn_composition', 'like', "%{$v}%");
+                    ->orWhere('yarn_composition', 'like', "%{$v}%")
+                    ->orWhereHas('order', fn ($o) => $o->where('po_number', 'like', "%{$v}%"));
             }))
             ->orderByDesc('request_id')
             ->paginate($filters['per_page'] ?? 100);
@@ -251,7 +252,8 @@ class YarnController extends Controller
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(function ($w) use ($v) {
                 $w->where('order_no', 'like', "%{$v}%")
                     ->orWhere('item_name', 'like', "%{$v}%")
-                    ->orWhere('yarn_type', 'like', "%{$v}%");
+                    ->orWhere('yarn_type', 'like', "%{$v}%")
+                    ->orWhereHas('order', fn ($o) => $o->where('po_number', 'like', "%{$v}%"));
             }))
             ->orderByDesc('order_id')
             ->paginate($filters['per_page'] ?? 100);
@@ -370,7 +372,8 @@ class YarnController extends Controller
             ->when($filters['awaiting_only'] ?? false, fn ($q) => $q->awaitingInspection())
             ->when($filters['search'] ?? null, fn ($q, $v) => $q->where(function ($w) use ($v) {
                 $w->where('batch_number', 'like', "%{$v}%")
-                    ->orWhere('challan_no', 'like', "%{$v}%");
+                    ->orWhere('challan_no', 'like', "%{$v}%")
+                    ->orWhereHas('order', fn ($o) => $o->where('po_number', 'like', "%{$v}%"));
             }))
             ->orderByDesc('batch_id')
             ->paginate($filters['per_page'] ?? 100);
@@ -585,7 +588,8 @@ class YarnController extends Controller
                 $w->where('material_name', 'like', "%{$v}%")
                     ->orWhere('material_code', 'like', "%{$v}%")
                     ->orWhere('lot_no', 'like', "%{$v}%")
-                    ->orWhere('colour_name', 'like', "%{$v}%");
+                    ->orWhere('colour_name', 'like', "%{$v}%")
+                    ->orWhere('po_number', 'like', "%{$v}%");
             }))
             ->orderBy('material_name')
             ->orderBy('lot_no')

@@ -351,7 +351,7 @@ export function TransfersPage() {
         filters={["Open", "Awaiting count", "Disputed", "Everything"]}
         activeFilter={filter}
         onFilterChange={setFilter}
-        searchPlaceholder="Search by hand-over, order or floor"
+        searchPlaceholder="Search by PO, hand-over or floor"
         searchValue={search}
         onSearchChange={setSearch}
         compact

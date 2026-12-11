@@ -46,11 +46,59 @@ export type OrderMaterialSide = {
   issuedQty: number
   /** The ledger's own running balance, not a subtraction done here. */
   stockBalance: number
+  /** The department's own note, where it kept the block by hand. */
+  remarks?: string | null
 }
 
 export type OrderMaterials = {
   yarn: OrderMaterialSide
   accessories: OrderMaterialSide
+}
+
+/**
+ * The master schedule's columns for one order — what the GM's sheet shows on
+ * this order's row. They are fields of the order, so they read the same here
+ * as on the sheet.
+ */
+export type SchedulePendingChange = {
+  request_id: number
+  kind: "cell" | "new_row" | "remove_row"
+  column: string | null
+  head: string
+  new_value: string | null
+  requested_by: string | null
+  requested_at: string | null
+}
+
+export type OrderSchedule = {
+  month: string | null
+  /** The row's place on its month sheet. */
+  line: number | null
+  inspection_date: string | null
+  yarn_local_status: string | null
+  yarn_import_status: string | null
+  linking_yarn_status: string | null
+  trims_eta: string | null
+  attachment_note: string | null
+  elastic_note: string | null
+  production_status_note: string | null
+  projected_local_start: string | null
+  projected_import_start: string | null
+  lead_time_local_days: number | null
+  lead_time_import_days: number | null
+  certificate: string | null
+  yarn_local_month: string | null
+  yarn_import_month: string | null
+  yarn_composition: string | null
+  style_details: string | null
+  buyer_label: string | null
+  brand: string | null
+  total_minutes: number | null
+  merchandiser_name: string | null
+  highlight: string | null
+  awareness: boolean
+  is_cancelled: boolean
+  factory: "BWSL" | "DSIL"
 }
 
 export type PurchaseOrderCanonicalFields = {
@@ -88,6 +136,8 @@ export type PurchaseOrderCanonicalFields = {
   gauge?: string
   yarnEta?: string
   totalYarnKg?: number
+  /** The current consumption sheet, where the order has one. */
+  consumptionSheet?: { id: number; status: string } | null
   totalFabricKg?: number
   totalAccessoriesQty?: number
   color?: string
@@ -97,6 +147,22 @@ export type PurchaseOrderCanonicalFields = {
   workflowHistory?: PurchaseOrderWorkflowHistoryEntry[]
   /** Only on orders fetched with them. See OrderMaterials. */
   materials?: OrderMaterials
+  /** The master schedule's columns for this order. */
+  schedule?: OrderSchedule
+  /** Minutes a garment takes; the sheet's SMPL/COSTING MIN. */
+  costingMinutes?: number
+  /**
+   * Changes to this order waiting for the GM before they reach the master
+   * schedule. Until approved the order reads as it did.
+   */
+  schedulePending?: SchedulePendingChange[]
+  /** Where the order stands with the GM's master schedule. */
+  scheduleState?: "not_sent" | "waiting" | "on_schedule"
+  /** What the last save asked of the GM rather than changed. */
+  heldForApproval?: { column: string; head: string; new_value: string | null }[]
+  orderType?: "SAMPLE" | "BULK" | null
+  currencyCode?: string | null
+  orderUnitPrice?: number
 }
 
 export type PurchaseOrder = PurchaseOrderCanonicalFields

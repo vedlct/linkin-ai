@@ -576,4 +576,68 @@ class PoExtractionTest extends TestCase
             }
         }
     }
+    // ---------------------------------------------------------------- read again, November 2026
+
+    /*
+     * The same documents, read again by the reading service as it answers
+     * now. Its tables changed shape — GMS came back with its article under
+     * a heading row, MGF with every party's address in one cell — and these
+     * pin what each document says against the new reading.
+     */
+
+    public function test_a_reading_names_the_garment_not_the_bank_or_a_party_to_the_order(): void
+    {
+        $gms = $this->read('2026-11/gms');
+        $this->assertSame('144510978', $this->value($gms, 'style_no'), 'GMS: ARTICLE over NAME, then "144510978 PACO polo button".');
+        $this->assertSame('PACO polo button', $this->value($gms, 'style_name'), 'GMS: "Bank Name: The Hongkong and Shanghai Banking" is not the style.');
+        $this->assertNull($this->value($gms, 'brand'), 'GMS: "Label: 300,1001,1073…" is a list of stores.');
+
+        $vs = $this->read('2026-11/mgf-victorias-secret');
+        $this->assertStringNotContainsString("Victoria's Secret Direct", (string) $this->value($vs, 'style_name'), 'MGF: the CUSTOMER block NAME is a party.');
+        $this->assertStringNotContainsString('VSD-PINK', (string) $this->value($vs, 'style_name'), 'MGF: "NUMBER & NAME" is the ordering department.');
+        $this->assertSame('MGF/BEST WOOL SWEATERS LTD', $this->value($vs, 'factory'));
+        $this->assertSame('BANGLADESH', $this->value($vs, 'country_of_origin'), 'MGF: "Country of origin: BD" with the next heading run into it.');
+        $this->assertSame('80% POLYESTER, 11% ACRYLIC, 5% WOOL, 4% ELASTANE', $this->value($vs, 'composition'));
+
+        $strauss = $this->read('2026-11/strauss');
+        $this->assertNotSame('Erol', $this->value($strauss, 'style_name'), 'Strauss: "Name: Erol" sits under "Ihr Ansprechpartner" — the contact.');
+        $this->assertSame('Erol', $this->value($strauss, 'buyer_contact'));
+        $this->assertSame('2680', $this->value($strauss, 'order_qty'), 'Strauss: Gesamtmenge.');
+    }
+
+    public function test_a_label_inside_another_word_or_value_is_not_read(): void
+    {
+        $jj = $this->read('2026-11/bestseller-jackjones');
+        $this->assertNull($this->value($jj, 'port_of_loading'), '"Portal date" is not a port.');
+        $this->assertSame('JXLIZZY POLO NECK SN KNIT', $this->value($jj, 'style_name'), '"Description" holds "Gauge: 12GG", which is the gauge.');
+        $this->assertSame('12GG', $this->value($jj, 'gauge'));
+
+        $sample = $this->read('2026-11/bestseller-sample-order');
+        $this->assertNull($this->value($sample, 'gauge'), '"GG: #4 27" is the collection, not a gauge.');
+
+        $celio = $this->read('2026-11/celio');
+        $this->assertNotSame('CN CHINA', $this->value($celio, 'country_of_origin'), 'CELIO: the origin of the fabric is not the origin of the garment.');
+
+        $kariban = $this->read('2026-11/kariban');
+        $this->assertNotSame('3000', $this->value($kariban, 'po_number'), 'KARIBAN: "TOTAL Order 3000" is the quantity.');
+    }
+
+    public function test_a_document_that_writes_its_dates_day_first_is_read_day_first(): void
+    {
+        $read = $this->read('2026-11/beaumanoir-bonobo');
+
+        $this->assertSame('2026-12-10', $this->value($read, 'delivery_date'), 'BEAUMANOIR: "Time of delivery to Forwarder Warehouse 10/12/2026", beside "Created on 13/08/2026".');
+        $this->assertSame('2026-08-13', $this->value($read, 'order_date'));
+        $this->assertSame('SUMPULL3H', $this->value($read, 'style_no'), 'BEAUMANOIR: "9140067 SUMPULL3H" — product code, supplier reference.');
+
+        $lane = $this->read('2026-11/mgf-lane-bryant');
+        $this->assertSame('CLASSIC LONG SLEEVE HOODED COZY DOG PULLOVER SWEATER', $this->value($lane, 'style_name'));
+        $this->assertNull($this->value($lane, 'product_category'), 'Lane Bryant: a barcode is not a category.');
+    }
+    public function test_the_certificates_an_order_names_in_passing_are_read(): void
+    {
+        $this->assertSame('BCI+GOTS+OCS', $this->value($this->read('2026-11/beaumanoir-bonobo'), 'certificate'), 'BEAUMANOIR: "this PO uses BCI credit", "GOTS or OCS certification".');
+        $this->assertSame('OCS', $this->value($this->read('2026-11/gms'), 'certificate'));
+        $this->assertNull($this->value($this->read('2026-11/celio'), 'certificate'), 'CELIO: "RCS Bobigny 313 334 856" is the trade register.');
+    }
 }

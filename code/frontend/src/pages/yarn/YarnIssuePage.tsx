@@ -202,7 +202,7 @@ export function YarnIssuePage() {
           description="An issue note records the lots that left the store, and moves them on the ledger as it is saved."
         />
       ) : (
-        <DataTable columns={columns} data={rows} searchPlaceholder="Search by note or order" />
+        <DataTable columns={columns} data={rows} searchPlaceholder="Search by PO or note" />
       )}
 
       <section className="space-y-3">
@@ -300,6 +300,7 @@ export function YarnIssuePage() {
                   id="to_location_id"
                   className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
                   {...header.register("to_location_id", { required: true })}
+                  required
                 >
                   {floors.map((floor) => (
                     <option key={floor.id} value={floor.id}>

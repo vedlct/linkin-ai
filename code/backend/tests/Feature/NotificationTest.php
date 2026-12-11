@@ -199,6 +199,32 @@ class NotificationTest extends TestCase
         $this->assertSame(0, (int) DB::table('notifications')->where('notification_id', $theirs)->value('is_read'));
     }
 
+    public function test_a_role_alert_is_read_and_cleared_by_each_person_for_themselves(): void
+    {
+        // Another merchandiser: the same role, the same alert, a bell of their own.
+        $colleague = (int) DB::table('users')
+            ->where('role_id', $this->roleId)
+            ->where('user_id', '!=', $this->userId)
+            ->where('status', 'active')
+            ->value('user_id');
+        $this->assertNotSame(0, $colleague, 'The test needs two people in one role.');
+        $email = DB::table('users')->where('user_id', $colleague)->value('email');
+        ['token' => $theirs] = $this->signIn($email, companyId: 1);
+
+        $title = 'Order sent to your department '.$this->unique();
+        $alert = $this->raise(['role_id' => $this->roleId, 'title' => $title]);
+        $read = fn (string $token) => collect($this->getJson('/api/v1/notifications', $this->as($token))->json('data'))->firstWhere('id', $alert);
+
+        $this->postJson("/api/v1/notifications/{$alert}/read", [], $this->as($this->token))->assertOk();
+        $this->assertTrue($read($this->token)['is_read']);
+        $this->assertFalse($read($theirs)['is_read'], 'One merchandiser reading it did not read it for all twenty-one.');
+
+        $this->postJson('/api/v1/notifications/clear-all', [], $this->as($this->token))->assertOk();
+        $this->assertNull($read($this->token), 'Cleared from my bell.');
+        $this->assertNotNull($read($theirs), 'Still on theirs.');
+        $this->assertSame(1, DB::table('notifications')->where('notification_id', $alert)->count(), 'Kept in the record.');
+    }
+
     // ----------------------------------------------------------- the rules
 
     public function test_the_rules_say_when_an_alert_is_raised_and_who_is_told(): void

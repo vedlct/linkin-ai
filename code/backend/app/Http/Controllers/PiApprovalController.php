@@ -49,6 +49,7 @@ class PiApprovalController extends Controller
                 'supplier:supplier_id,supplier_code,supplier_name,supplier_type,country',
                 'buyer:buyer_id,buyer_name',
                 'style:style_id,style_no,style_name',
+                'purchaseOrder:po_id,po_number',
                 'budget',
             ])
             ->withCount('lines')
@@ -59,7 +60,8 @@ class PiApprovalController extends Controller
                 $q->where(function ($w) use ($v) {
                     $w->where('pi_no', 'like', "%{$v}%")
                         ->orWhere('supplier_pi_ref', 'like', "%{$v}%")
-                        ->orWhereHas('supplier', fn ($s) => $s->where('supplier_name', 'like', "%{$v}%"));
+                        ->orWhereHas('supplier', fn ($s) => $s->where('supplier_name', 'like', "%{$v}%"))
+                        ->orWhereHas('purchaseOrder', fn ($o) => $o->where('po_number', 'like', "%{$v}%"));
                 });
             })
             ->orderBy('pi_date')

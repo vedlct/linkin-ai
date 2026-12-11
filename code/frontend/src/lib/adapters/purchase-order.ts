@@ -1,8 +1,4 @@
-import type {
-  OrderMaterialSide,
-  POStatus,
-  PurchaseOrder,
-} from "@/types/modules"
+import type { OrderMaterialSide, OrderSchedule, POStatus, PurchaseOrder, SchedulePendingChange } from "@/types/modules"
 
 /**
  * Mapping between the API's shape and the shape this interface already speaks.
@@ -56,6 +52,11 @@ export type ApiPurchaseOrder = {
   merchandiser?: string | null
   pp_status: string | null
   shipment_sample: string | null
+  costing_minutes?: string | number | null
+  schedule?: OrderSchedule
+  schedule_pending?: SchedulePendingChange[]
+  schedule_state?: "not_sent" | "waiting" | "on_schedule"
+  held_for_approval?: { column: string; head: string; new_value: string | null }[]
 
   // Present on the detail response only.
   yarn_eta?: string | null
@@ -64,6 +65,8 @@ export type ApiPurchaseOrder = {
   total_accessories_qty?: string | number | null
   required_yarn_qty?: string | number | null
   consumption_requested_at?: string | null
+  // The order's current consumption sheet, on the list.
+  consumption_sheet?: { id: number; status: string } | null
   remarks?: string | null
   items?: Array<{
     po_item_id: number
@@ -109,6 +112,7 @@ type ApiMaterialSide = {
   received_qty: number
   issued_qty: number
   stock_balance: number
+  remarks?: string | null
 }
 
 function toMaterialSide(side: ApiMaterialSide): OrderMaterialSide {
@@ -121,6 +125,7 @@ function toMaterialSide(side: ApiMaterialSide): OrderMaterialSide {
     receivedQty: num(side.received_qty),
     issuedQty: num(side.issued_qty),
     stockBalance: num(side.stock_balance),
+    remarks: side.remarks ?? null,
   }
 }
 
@@ -156,11 +161,20 @@ export function toPurchaseOrder(row: ApiPurchaseOrder): PurchaseOrder {
     shipmentSample: text(row.shipment_sample),
     remarks: text(row.remarks),
     yarnEta: text(row.yarn_eta),
+    schedule: row.schedule,
+    schedulePending: row.schedule_pending ?? [],
+    scheduleState: row.schedule_state,
+    heldForApproval: row.held_for_approval,
+    orderType: row.order_type,
+    currencyCode: row.currency_code,
+    orderUnitPrice: row.unit_price === null || row.unit_price === undefined ? undefined : num(row.unit_price),
+    costingMinutes: row.costing_minutes === null || row.costing_minutes === undefined ? undefined : num(row.costing_minutes),
     totalYarnKg: num(row.total_yarn_kg),
     totalFabricKg: num(row.total_fabric_kg),
     totalAccessoriesQty: num(row.total_accessories_qty),
     requiredYarnQty: num(row.required_yarn_qty),
     consumptionRequestedAt: text(row.consumption_requested_at),
+    consumptionSheet: row.consumption_sheet ?? null,
     // Several colours on one order read best as a list in a single cell.
     color: [...new Set(colours)].join(", "),
     workflowHistory: (row.workflow_history ?? []).map((entry) => ({

@@ -312,7 +312,7 @@ export type SampleCyclePhase = {
 
 // ------------------------------------------------ reading buyer documents
 
-export type PoFormSection = "order" | "style" | "commercial" | "delivery" | "production" | "line"
+export type PoFormSection = "order" | "style" | "commercial" | "delivery" | "production" | "schedule" | "line"
 
 export type PoFieldType = "text" | "number" | "date" | "money" | "boolean" | "longtext"
 
@@ -325,6 +325,22 @@ export type PoReviewStatus = "Pending" | "Needs Attention" | "Confirmed" | "Reje
  * needs it: buyer_id is null for the fields everybody has, and set for a
  * buyer's own. is_core marks what came with the system and cannot be removed.
  */
+/**
+ * One part of a master schedule cell the form builds — a status picked, a date,
+ * a box ticked, a comment — and how it is written into the cell.
+ */
+export type ComposePart =
+  | { type: "choice"; label: string; options: string[]; multi?: boolean; joiner?: string }
+  | { type: "date"; label: string; write: string }
+  | { type: "flag"; label: string; write: string }
+  | { type: "note"; label: string; write: string }
+
+/**
+ * A field's choices. A list is picked from; compose builds the cell from parts;
+ * suggest is what the orders already say, offered while typing.
+ */
+export type PoFieldOptions = string[] | { compose: ComposePart[] } | { suggest: string[] }
+
 export type PoFormField = {
   field_key: string
   label: string
@@ -335,7 +351,7 @@ export type PoFormField = {
   is_line_field: boolean
   buyer_id: number | null
   sort_order: number
-  options: string[] | null
+  options: PoFieldOptions | null
   help_text: string | null
   maps_to_column: string | null
 }
@@ -362,6 +378,8 @@ export type PoFieldValue = PoFormField & {
 export type PoDocumentLine = {
   staging_line_id: number
   line_ref: string | null
+  /** The style the line's own table gave it; an order can carry several. */
+  style_no?: string | null
   colour_text: string | null
   colour_code: string | null
   colour_id: number | null
@@ -882,6 +900,69 @@ export type BookingVarianceRow = {
   inspection_date: string | null
 }
 
+export type OrderWaitingForMe = {
+  po_id: number
+  po_number: string
+  order_qty: number | string
+  schedule_month: string | null
+  inspection_date: string | null
+  buyer?: { buyer_name: string } | null
+  status?: { status_code: string; status_label: string } | null
+  next_moves: { status_code: string; status_label: string }[]
+}
+
+/** One department's block of an order, as the PO list shows it. */
+export type DepartmentBlock = "design" | "yarn" | "store"
+
+export type DepartmentMaterialSide = {
+  supplier: string | null
+  eta: string | null
+  inspection_status: string | null
+  inspection_date: string | null
+  received_qty: number
+  issued_qty: number
+  stock_balance: number
+  remarks?: string | null
+  updated_at?: string | null
+}
+
+export type DepartmentOrder = {
+  po_id: number
+  po_number: string
+  buyer: string | null
+  style_no: string | null
+  style_name: string | null
+  item: string | null
+  order_qty: number | null
+  ccd: string | null
+  delivery_date: string | null
+  schedule_month: string | null
+  merchandiser: string | null
+  status: { code: string | null; label: string | null }
+  design: {
+    total_yarn_kg: number | null
+    total_fabric_kg: number | null
+    total_accessories_qty: number | null
+    sheet_id: number | null
+    sheet_status: string | null
+  }
+  yarn: DepartmentMaterialSide | null
+  store: DepartmentMaterialSide | null
+  updated_by: string | null
+  updated_at: string | null
+  can_update: boolean
+  next_moves: { status_code: string; status_label: string }[]
+}
+
+export type DepartmentBoard = {
+  block: DepartmentBlock
+  scope: "with_us" | "all"
+  counts: { with_us: number; all: number }
+  can_update: boolean
+  inspection_options: string[]
+  orders: DepartmentOrder[]
+}
+
 export type ManagementDashboard = {
   active_orders?: number
   overdue_orders?: number
@@ -896,6 +977,104 @@ export type ManagementDashboard = {
   orders_awaiting_review?: number
   capacity_months_overbooked?: number
   low_stock_items?: number
+}
+
+/**
+ * The GM's production dashboard. Booked minutes are quantity × costing minutes,
+ * orders and pre-bookings together; capacity is production machines × days ×
+ * shifts × minutes. Months are "2026-08".
+ */
+export type ProductionDashboardData = {
+  month: string
+  months: string[]
+  scope: "both" | "company"
+  as_of: string
+  last_import: {
+    file_name: string
+    schedule_updated_at: string | null
+    imported_at: string
+  } | null
+  groups: { group_code: string; group_name: string }[]
+  capacity: {
+    group_code: string
+    machines: number
+    capacity_minutes: number
+    booked_minutes: number
+    booked_qty: number
+    utilisation_pct: number | null
+    free_minutes: number
+  }[]
+  pipeline: {
+    not_started: number
+    in_production: number
+    closed: number
+    cancelled: number
+    total: number
+    pre_bookings_open: number
+    pre_bookings_total: number
+  }
+  yarn_risk: {
+    window_days: number
+    overdue: number
+    due_soon: number
+    rows: {
+      po_id: number
+      po_number: string
+      buyer_name: string
+      brand_name: string | null
+      merchandiser_name: string | null
+      order_qty: number
+      inspection_date: string
+      yarn_eta: string | null
+      yarn_local_status: string | null
+      yarn_import_status: string | null
+      production_status_note: string | null
+      days_to_inspection: number
+      overdue: boolean
+    }[]
+  }
+  shipped: {
+    month: string
+    order_qty: number
+    shipped_qty: number
+    excess_qty: number
+    shipped_value: number
+    currency_code: string
+  }[]
+  top_buyers: { buyer_name: string; qty: number; minutes: number; orders: number }[]
+  machines: {
+    unit_code: string
+    unit_name: string
+    production: number
+    sample: number
+    total: number
+  }[]
+  costing_minutes: { minutes: number; lines_with_costing: number; lines: number }
+  month_by_group: {
+    month: string
+    groups: Record<string, { qty: number; minutes: number; avg_minutes: number | null }>
+    qty: number
+    minutes: number
+    avg_minutes: number | null
+  }[]
+  /** The same minutes gauge by gauge — section 8 of the client's own report. */
+  month_by_gauge: {
+    codes: string[]
+    months: {
+      month: string
+      gauges: Record<string, { qty: number; minutes: number; avg_minutes: number | null }>
+    }[]
+  }
+  /** Pieces shipped by each floor this year, as the summary sheet states them. */
+  factory_shipments: { factory: string; qty: number; last_month: string }[]
+  /** What each buyer pre-booked for the year against what they have confirmed. */
+  booking_promise: {
+    buyer: string
+    confirmed: number
+    pre_booked: number
+    balance: number
+    filled_pct: number | null
+  }[]
 }
 
 // ------------------------------------------- the container, and its contents
@@ -1106,6 +1285,104 @@ export type SourcingOrderRow = {
 // renamed; nothing is deleted, only deactivated, because a buyer with orders and
 // a material with stock are history somebody may need to read.
 
+// ---------------------------------------------------- the master schedule
+//
+// The client has planned its year in one workbook for as long as anybody
+// remembers, and the people who read it read it by shape: the tabs along the
+// bottom, the columns in their order, and the colours above all. These types
+// carry the sheet rather than a tidier version of it.
+
+export type ScheduleColumn = {
+  key: string
+  /** The sheet's own heading, abbreviations and all. */
+  head: string
+  width: number
+  type: "row-number" | "text" | "number" | "date"
+}
+
+/** One line of the key every month sheet prints above its rows. */
+export type ScheduleHighlight = {
+  highlight: string
+  meaning: string
+  fill_hex: string
+  text_hex: string
+  is_automatic: boolean | number
+  sort_order: number
+}
+
+export type ScheduleTab = {
+  key: string
+  label: string
+  /** The colour Excel gives the tab itself, where it has one. */
+  tab_hex: string | null
+  kind: "comparison" | "summary" | "month" | "capacity"
+  rows?: number
+}
+
+export type ScheduleTabs = {
+  tabs: ScheduleTab[]
+  columns: ScheduleColumn[]
+  key: ScheduleHighlight[]
+  legend: string
+}
+
+export type ScheduleRow = {
+  po_id: number
+  sl: number
+  po_number: string | null
+  highlight: string | null
+  /** A person chose this colour, so the automatic rules leave it alone. */
+  highlight_is_manual: boolean
+  /** Red lettering on the sheet: read the row before acting on it. */
+  awareness: boolean
+  schedule_note: string | null
+  source_ref: string | null
+} & Record<string, string | number | boolean | null>
+
+/** A worked sheet, kept the way a spreadsheet keeps one. */
+export type ScheduleSheet = {
+  key: string
+  rows: number
+  cols: number
+  cells: Array<{
+    row_no: number
+    col_no: number
+    value_text: string | null
+    is_number: boolean | number
+    fill_hex: string | null
+    text_hex: string | null
+    is_bold: boolean | number
+    align: string | null
+  }>
+  merges: Array<{ row_no: number; col_no: number; row_span: number; col_span: number }>
+  columns: Array<{ col_no: number; width_px: number }>
+}
+
+export type ScheduleMonth = {
+  month: string
+  label: string
+  /** Row 1 of the sheet — the heading it gives itself. */
+  title: string | null
+  /** Where the data starts on the sheet; rows 1-4 are its own furniture. */
+  first_data_row: number
+  rows: ScheduleRow[]
+  totals: { orders: number; order_qty: number; total_minutes: number }
+  /** The blocks the sheet prints beneath its rows. */
+  slots: Array<{
+    slot_no: number
+    slot_label: string | null
+    gauge_label: string
+    capacity_minutes: number | null
+    booked_minutes: number | null
+    booked_qty: number | null
+  }>
+  gauge_stats: Array<{
+    gauge_label: string
+    measure: string
+    value: number | null
+  }>
+}
+
 export type MasterBuyer = {
   id: number
   buyer_code: string
@@ -1201,18 +1478,24 @@ export type DesignConsumptionLine = {
   size_id: number | null
   uom: string | null
   uom_id: number
+  /** The yarn count, as the floor says it: 2/32 Nm, 1/15. */
+  yarn_count: string | null
   consumption_per_unit: number
   wastage_pct: number
   /** Generated from the two above. */
   gross_per_unit: number
   /** What the whole order comes to — the figure sourcing buys against. */
-  order_total: number
+  /** Null on a style sheet: the style's orders are totalled where the yarn is ordered. */
+  order_total: number | null
   remarks: string | null
 }
 
 export type DesignRequest = {
   id: number
-  po_id: number
+  /** Null when the sheet was asked for by style, without an order. */
+  po_id: number | null
+  style_id: number | null
+  for: "style" | "order"
   po_number: string | null
   buyer: string | null
   style_no: string | null
@@ -1935,6 +2218,18 @@ export type YarnIssue = {
   }>
   remarks: string | null
 }
+
+/** One order's edits typed on My PO and not yet sent to the GM. */
+export type MyPendingOrder = {
+  po_id: number
+  po_number: string
+  style_no: string
+  /** Deleted on My PO: sending asks the GM to take it off the schedule. */
+  remove: boolean
+  cells: { column: string; head: string; was: string | null; now: string | null }[]
+}
+
+export type MyPendingEdits = { orders: MyPendingOrder[]; new_rows: number }
 
 export type YarnDashboard = {
   open_requests: number
@@ -2837,18 +3132,30 @@ export const linkinApi = baseApi.injectEndpoints({
     getMerchandiseOrders: builder.query({
       queryFn: async (options?: { search?: string; withMaterials?: boolean }) => {
         return request(async () => {
-          const response = await api.get("/orders", {
-            params: {
-              per_page: 200,
-              ...(options?.search ? { search: options.search } : {}),
-              // The yarn and accessories columns. Asked for, because they cost
-              // the server five extra queries and most callers do not draw them.
-              ...(options?.withMaterials ? { with_materials: 1 } : {}),
-            },
-          })
-          return {
-            data: (response.data.data as ApiPurchaseOrder[]).map(toPurchaseOrder),
+          // Every order, a thousand at a time. A list that stopped at the first
+          // two hundred hid every order behind them — searched for, and not there.
+          const orders: ApiPurchaseOrder[] = []
+
+          for (let page = 1; ; page += 1) {
+            const response = await api.get("/orders", {
+              params: {
+                per_page: 1000,
+                page,
+                ...(options?.search ? { search: options.search } : {}),
+                // The yarn and accessories columns. Asked for, because they cost
+                // the server five extra queries and most callers do not draw them.
+                ...(options?.withMaterials ? { with_materials: 1 } : {}),
+              },
+              timeout: 120000,
+            })
+
+            orders.push(...(response.data.data as ApiPurchaseOrder[]))
+
+            const lastPage = Number(response.data.meta?.last_page ?? 1)
+            if (page >= lastPage) break
           }
+
+          return { data: orders.map(toPurchaseOrder) }
         })
       },
       providesTags: ["Merchandise"],
@@ -2892,6 +3199,100 @@ export const linkinApi = baseApi.injectEndpoints({
       },
       invalidatesTags: ["Dashboard", "Merchandise"],
     }),
+    /** Orders whose next move belongs to the signed-in user's department. */
+    getOrdersWaitingForMe: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/orders/waiting-for-me", { params: { per_page: 100 } })
+          return {
+            data: {
+              rows: response.data.data as OrderWaitingForMe[],
+              total: (response.data.meta?.total ?? 0) as number,
+            },
+          }
+        })
+      },
+      providesTags: ["Merchandise"],
+    }),
+    /** Straight to a department, from wherever the order is. Merchandising's. */
+    sendOrderTo: builder.mutation({
+      async queryFn(input: { poId: number; toStatus: string; remarks?: string }) {
+        return request(async () => {
+          await api.post("/orders/" + input.poId + "/send-to", { to_status: input.toStatus, remarks: input.remarks })
+          return { data: true }
+        })
+      },
+      invalidatesTags: ["Dashboard", "Merchandise"],
+    }),
+    moveOrderOn: builder.mutation({
+      async queryFn(input: { poId: number; toStatus: string }) {
+        return request(async () => {
+          await api.post("/orders/" + input.poId + "/advance", { to_status: input.toStatus })
+          return { data: true }
+        })
+      },
+      invalidatesTags: ["Dashboard", "Merchandise"],
+    }),
+    /** A department's orders, with its block of the PO list for each. */
+    getDepartmentOrders: builder.query({
+      queryFn: async (input: { block: DepartmentBlock; scope: "with_us" | "all"; search?: string }) => {
+        return request(async () => {
+          const response = await api.get("/departments/" + input.block + "/orders", {
+            params: { scope: input.scope, ...(input.search ? { search: input.search } : {}) },
+          })
+          return { data: response.data.data as DepartmentBoard }
+        })
+      },
+      providesTags: ["Merchandise"],
+    }),
+    updateDepartmentProgress: builder.mutation({
+      async queryFn(input: { poId: number; block: DepartmentBlock; values: Record<string, string | number | null> }) {
+        return request(async () => {
+          await api.patch("/orders/" + input.poId + "/progress/" + input.block, input.values)
+          return { data: true }
+        })
+      },
+      invalidatesTags: ["Dashboard", "Merchandise"],
+    }),
+    /** What this merchandiser typed on My PO and has not sent, order by order. */
+    getMyPendingEdits: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/my-orders/pending")
+          return { data: response.data.data as MyPendingEdits }
+        })
+      },
+      providesTags: ["Merchandise"],
+    }),
+    /** Send whole orders' unsent edits to the GM for approval, as My PO's Send selected does. */
+    sendMyPendingEdits: builder.mutation({
+      async queryFn(poIds: number[]) {
+        return request(async () => {
+          const response = await api.post("/my-orders/send", { po_ids: poIds }, { timeout: 120000 })
+          return { data: response.data.data as { rows: number; changes: number; removals: number; refused: string[] } }
+        })
+      },
+      invalidatesTags: ["Merchandise", "MasterSchedule"],
+    }),
+
+    /** Put ticked orders on the master schedule; for a merchandiser they wait for the GM. */
+    sendOrdersToSchedule: builder.mutation({
+      async queryFn(poIds: number[]) {
+        return request(async () => {
+          const response = await api.post("/orders/send-to-schedule", { po_ids: poIds }, { timeout: 120000 })
+          return {
+            data: response.data.data as {
+              placed: { po_id: number; po_number: string; month: string }[]
+              already: number
+              reminded: number
+              approval: boolean
+            },
+          }
+        })
+      },
+      invalidatesTags: ["Merchandise", "MasterSchedule", "Dashboard"],
+    }),
+
     getPurchaseOrderById: builder.query({
       queryFn: async (poId: string) => {
         return request(async () => {
@@ -4384,6 +4785,25 @@ export const linkinApi = baseApi.injectEndpoints({
       },
       providesTags: ["Reports"],
     }),
+    getProductionDashboard: builder.query({
+      queryFn: async (filters?: { month?: string; bothCompanies?: boolean }) => {
+        return request(async () => {
+          const response = await api.get("/reports/production-dashboard", {
+            params: {
+              ...(filters?.month ? { month: filters.month } : {}),
+              ...(filters?.bothCompanies ? { both_companies: 1 } : {}),
+            },
+          })
+
+          // With no acting company and one company asked for, the server
+          // answers with an empty list rather than a dashboard.
+          const data = response.data.data as ProductionDashboardData | []
+
+          return { data: Array.isArray(data) ? null : data }
+        })
+      },
+      providesTags: ["Reports"],
+    }),
 
     // --------------------------------- the container, and its contents
 
@@ -4589,6 +5009,72 @@ export const linkinApi = baseApi.injectEndpoints({
         })
       },
       providesTags: ["Requirement", "Yarn"],
+    }),
+
+    // ---------------------------------------------- the master schedule
+    //
+    // The client's own planning workbook, served as the workbook rather than
+    // as a tidier arrangement of the same facts.
+
+    getScheduleTabs: builder.query({
+      queryFn: async () => {
+        return request(async () => {
+          const response = await api.get("/master-schedule/tabs")
+          return { data: response.data.data as ScheduleTabs }
+        })
+      },
+      providesTags: ["MasterSchedule"],
+    }),
+    getScheduleMonth: builder.query({
+      queryFn: async (month: string) => {
+        return request(async () => {
+          const response = await api.get("/master-schedule/month/" + month)
+          return { data: response.data.data as ScheduleMonth }
+        })
+      },
+      providesTags: ["MasterSchedule"],
+    }),
+    getScheduleSheet: builder.query({
+      queryFn: async (key: string) => {
+        return request(async () => {
+          const response = await api.get("/master-schedule/sheet/" + key)
+          return { data: response.data.data as ScheduleSheet }
+        })
+      },
+      providesTags: ["MasterSchedule"],
+    }),
+    insertScheduleRow: builder.mutation({
+      async queryFn(input: { month: string; after_po_id?: number; position?: number }) {
+        const { month, ...payload } = input
+
+        return request(async () => {
+          const response = await api.post("/master-schedule/month/" + month + "/rows", payload)
+          return { data: response.data.data as { row: ScheduleRow } }
+        })
+      },
+      invalidatesTags: ["MasterSchedule", "Merchandise", "Reports"],
+    }),
+    deleteScheduleRow: builder.mutation({
+      async queryFn(poId: number) {
+        return request(async () => {
+          const response = await api.delete("/master-schedule/rows/" + poId)
+          return { data: response.data.data as { removed: number } }
+        })
+      },
+      invalidatesTags: ["MasterSchedule", "Merchandise", "Reports"],
+    }),
+    updateScheduleRow: builder.mutation({
+      async queryFn(input: { po_id: number } & Record<string, unknown>) {
+        const { po_id, ...payload } = input
+
+        return request(async () => {
+          const response = await api.patch("/master-schedule/rows/" + po_id, payload)
+          return { data: response.data.data as { row: ScheduleRow } }
+        })
+      },
+      // The order is the same record the rest of the system reads, so a cell
+      // changed here changes the order book too.
+      invalidatesTags: ["MasterSchedule", "Merchandise", "Reports"],
     }),
 
     // -------------------------------------------------- the master data
@@ -4889,7 +5375,7 @@ export const linkinApi = baseApi.injectEndpoints({
       providesTags: ["Design"],
     }),
     createDesignRequest: builder.mutation({
-      async queryFn(payload: { po_id: number; remarks?: string }) {
+      async queryFn(payload: { style_id?: number; po_id?: number; remarks?: string }) {
         return request(async () => {
           const response = await api.post("/design-requests", pruneEmpty(payload))
           return { data: response.data.data as DesignRequest }
@@ -4907,6 +5393,7 @@ export const linkinApi = baseApi.injectEndpoints({
           consumption_per_unit: number
           colour_id?: number
           size_id?: number
+          yarn_count?: string
           wastage_pct?: number
           remarks?: string
         }>
@@ -5138,6 +5625,25 @@ export const linkinApi = baseApi.injectEndpoints({
         return request(async () => {
           const response = await api.post("/notifications/read-all")
           return { data: response.data.data as { marked: number } }
+        })
+      },
+      invalidatesTags: ["Notifications"],
+    }),
+    /** Off this person's bell; it stays in the record and on everyone else's. */
+    clearNotification: builder.mutation({
+      async queryFn(notificationId: number) {
+        return request(async () => {
+          const response = await api.post("/notifications/" + notificationId + "/clear")
+          return { data: response.data.data as { id: number; cleared: boolean } }
+        })
+      },
+      invalidatesTags: ["Notifications"],
+    }),
+    clearAllNotifications: builder.mutation({
+      async queryFn() {
+        return request(async () => {
+          const response = await api.post("/notifications/clear-all")
+          return { data: response.data.data as { cleared: number } }
         })
       },
       invalidatesTags: ["Notifications"],
@@ -6929,6 +7435,7 @@ export const {
   useUnlinkOrderFromBookingMutation,
   useCancelPreBookingMutation,
   useGetManagementDashboardQuery,
+  useGetProductionDashboardQuery,
   useGetPoTrackerQuery,
   useGetOrderBookingSummaryQuery,
   useGetMonthlyConfirmedQtyQuery,
@@ -6981,6 +7488,8 @@ export const {
   useGetNotificationCountQuery,
   useMarkNotificationReadMutation,
   useMarkAllNotificationsReadMutation,
+  useClearNotificationMutation,
+  useClearAllNotificationsMutation,
   useGetNotificationRulesQuery,
   useUpdateNotificationRuleMutation,
   useGetPoStructureQuery,
@@ -7005,6 +7514,9 @@ export const {
   useCreateStoreIssueMutation,
   useGetStoreInventoryQuery,
   useGetYarnDashboardQuery,
+  useGetMyPendingEditsQuery,
+  useSendMyPendingEditsMutation,
+  useSendOrdersToScheduleMutation,
   useGetYarnRequestsQuery,
   useGetYarnRequestQuery,
   useCreateYarnRequestMutation,
@@ -7093,6 +7605,11 @@ export const {
   useRaiseReplacementPiMutation,
   useCancelSupplierPiMutation,
   useAdvanceMerchandiseOrderMutation,
+  useGetOrdersWaitingForMeQuery,
+  useMoveOrderOnMutation,
+  useSendOrderToMutation,
+  useGetDepartmentOrdersQuery,
+  useUpdateDepartmentProgressMutation,
   useDeleteSampleAttachmentMutation,
   useUploadSampleAttachmentMutation,
   useDecideSampleRoundMutation,
@@ -7144,6 +7661,12 @@ export const {
   useWithdrawMerchandiseOrderMutation,
   useForgotPasswordMutation,
   useChangeOwnPasswordMutation,
+  useGetScheduleTabsQuery,
+  useGetScheduleMonthQuery,
+  useGetScheduleSheetQuery,
+  useInsertScheduleRowMutation,
+  useDeleteScheduleRowMutation,
+  useUpdateScheduleRowMutation,
   useGetMeQuery,
   useGetExecutiveDashboardQuery,
   useGetMerchandiseOrdersQuery,

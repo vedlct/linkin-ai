@@ -140,12 +140,41 @@ class ShipmentService
             // found and checked above.
             DB::table('shipment_items')->where('shipment_id', $shipment->getKey())->delete();
 
+            // What is left to ship of each order, now this shipment's own earlier
+            // list is out of the count. The database refuses a shipped quantity
+            // past the confirmed one either way; asking first means the refusal
+            // names the order and the figures instead of "the database refused".
+            $left = DB::table('purchase_orders')
+                ->whereIn('po_id', array_column($items, 'po_id'))
+                ->get(['po_id', 'po_number', 'confirmed_qty', 'shipped_qty'])
+                ->keyBy('po_id');
+            $loading = [];
+
             foreach ($items as $item) {
                 if ((float) $item['shipped_qty'] <= 0) {
                     throw new DomainRuleException(
                         'An order shipping nothing does not belong on the loading list.',
                         'invalid_qty'
                     );
+                }
+
+                $order = $left->get((int) $item['po_id']);
+                $loading[$item['po_id']] = ($loading[$item['po_id']] ?? 0) + (float) $item['shipped_qty'];
+
+                if ($order !== null) {
+                    $remaining = (float) $order->confirmed_qty - (float) $order->shipped_qty;
+
+                    if ($loading[$item['po_id']] > $remaining + 0.001) {
+                        throw new DomainRuleException(
+                            sprintf(
+                                'Order %s has %s pcs left to ship, and %s were entered. Pieces already on another shipment count against it.',
+                                $order->po_number,
+                                rtrim(rtrim(number_format(max($remaining, 0), 2, '.', ','), '0'), '.'),
+                                rtrim(rtrim(number_format($loading[$item['po_id']], 2, '.', ','), '0'), '.'),
+                            ),
+                            'over_shipped'
+                        );
+                    }
                 }
 
                 ShipmentItem::query()->create([

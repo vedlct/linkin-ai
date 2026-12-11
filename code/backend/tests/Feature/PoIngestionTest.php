@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\PoStaging;
 use App\Models\SourceFile;
 use App\Models\User;
+use App\Services\MasterSchedule\ScheduleOrderRules;
 use App\Support\ActingContext;
 use App\Services\PoIngestionService;
 use Illuminate\Support\Facades\DB;
@@ -60,6 +61,52 @@ class PoIngestionTest extends TestCase
         }
 
         $this->assertContains('order', $response->json('meta.sections'));
+    }
+
+    public function test_the_schedule_columns_are_filled_as_the_field_sheet_says(): void
+    {
+        $poId = $this->postJson('/api/v1/orders', [
+            'buyer_id' => $this->buyerId,
+            'order_type' => 'BULK',
+            'order_qty' => 100,
+            'delivery_date' => now()->addMonths(2)->toDateString(),
+        ], $this->as($this->token))->assertCreated()->json('data.po_id');
+        DB::table('purchase_orders')->where('po_id', $poId)->update(['schedule_buyer_label' => 'ONLY- UZZAL']);
+
+        $fields = collect($this->getJson('/api/v1/po-documents/form', $this->as($this->token))->assertOk()->json('data'))
+            ->keyBy('field_key');
+
+        // LOC and IMP are a month picked from the list.
+        $this->assertSame('JAN', $fields['yarn_local_month']['options'][0]);
+
+        // CRTFCTE is several certificates picked together.
+        $certificates = $fields['certificate']['options']['compose'][0];
+        $this->assertTrue($certificates['multi']);
+        $this->assertContains('GRS', $certificates['options']);
+
+        // The yarn columns are a status, three dates and a comment.
+        $yarn = collect($fields['yarn_local_status']['options']['compose']);
+        $this->assertSame(3, $yarn->where('type', 'date')->count());
+        $this->assertContains('IN-HOUSE', $yarn->firstWhere('type', 'choice')['options']);
+
+        // BYR NAME offers what the orders already say.
+        $this->assertContains('ONLY- UZZAL', $fields['schedule_buyer_label']['options']['suggest']);
+
+        // PROD STATUS is the field sheet's three states.
+        $this->assertSame(
+            ['PRODUCTION START', 'PRODUCTION ONGOING', 'PRODUCTION CLOSE'],
+            $fields['production_status_note']['options']['compose'][0]['options'],
+        );
+    }
+
+    public function test_the_field_sheets_prod_status_moves_the_order_like_the_sheets_own_words(): void
+    {
+        $this->assertSame('COMPLETED', ScheduleOrderRules::statusCode('PRODUCTION CLOSE (4TH MAY)'));
+        $this->assertSame('KNITTING_IN_PROGRESS', ScheduleOrderRules::statusCode('PRODUCTION ONGOING'));
+        $this->assertSame('KNITTING_IN_PROGRESS', ScheduleOrderRules::statusCode('PRODUCTION START'));
+        $this->assertSame('COMPLETED', ScheduleOrderRules::statusCode('CLOSE'));
+        $this->assertSame('KNITTING_IN_PROGRESS', ScheduleOrderRules::statusCode('RUNNING BW'));
+        $this->assertSame('DRAFT', ScheduleOrderRules::statusCode('PO NOT RCV'));
     }
 
     public function test_a_buyer_can_be_given_a_field_of_their_own(): void
@@ -392,6 +439,32 @@ class PoIngestionTest extends TestCase
             DB::table('source_files')->where('checksum_sha256', $checksum)->count(),
             'A file left behind with no reading against it answers every future upload of the same document with '
             .'"this has been uploaded before" and nothing to show for it.'
+        );
+    }
+
+    public function test_the_same_file_sent_again_is_read_again_unless_somebody_worked_on_it(): void
+    {
+        $first = $this->stage('celio');
+        $document = json_decode(file_get_contents(base_path('tests/Fixtures/po/celio.json')), true);
+        DB::table('source_files')->where('file_id', $first->file_id)->update(['ocr_tables' => json_encode($document['pages'])]);
+
+        $again = (new \ReflectionClass(PoIngestionService::class))->getMethod('readAgainUntouched');
+        $again->setAccessible(true);
+        ActingContext::set($this->actor, 1, 'test');
+
+        $result = $again->invoke(app(PoIngestionService::class), SourceFile::query()->find($first->file_id));
+
+        $this->assertNotNull($result, 'A reading nobody touched is read again with the reader as it is now.');
+        $this->assertNotSame($first->staging_id, $result['staging']->staging_id);
+        $this->assertDatabaseMissing('po_staging', ['staging_id' => $first->staging_id]);
+        $this->assertSame('60129278', $result['staging']->po_number);
+
+        // Somebody corrects it: from then on it is theirs.
+        DB::table('po_staging_values')->where('staging_id', $result['staging']->staging_id)->limit(1)->update(['final_value' => 'CORRECTED']);
+
+        $this->assertNull(
+            $again->invoke(app(PoIngestionService::class), SourceFile::query()->find($first->file_id)),
+            'A reading a merchandiser corrected is never thrown away for a fresh one.'
         );
     }
 

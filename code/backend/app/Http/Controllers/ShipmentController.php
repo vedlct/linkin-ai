@@ -51,7 +51,8 @@ class ShipmentController extends Controller
                 $w->where('shipment_no', 'like', "%{$v}%")
                     ->orWhere('invoice_no', 'like', "%{$v}%")
                     ->orWhere('bl_awb_no', 'like', "%{$v}%")
-                    ->orWhere('container_no', 'like', "%{$v}%");
+                    ->orWhere('container_no', 'like', "%{$v}%")
+                    ->orWhereHas('items.order', fn ($o) => $o->where('po_number', 'like', "%{$v}%"));
             }))
             ->orderByDesc('shipment_id')
             ->paginate($filters['per_page'] ?? 100);

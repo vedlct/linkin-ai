@@ -94,6 +94,7 @@ export function DashboardPage() {
               <input
                 id="name"
                 {...register("name", { required: true })}
+                required
                 className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
                 placeholder="Ariana Brooks"
               />
@@ -106,6 +107,7 @@ export function DashboardPage() {
                 id="email"
                 type="email"
                 {...register("email", { required: true })}
+                required
                 className="w-full rounded-2xl border border-input bg-background px-4 py-3 text-sm outline-none transition focus:border-ring"
                 placeholder="team@linkin.ai"
               />
