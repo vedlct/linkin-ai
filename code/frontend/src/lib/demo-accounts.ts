@@ -13,18 +13,23 @@
  * what the server sends back.
  */
 
-/**
- * Whatever `php artisan erp:set-password --all-demo` was last run with.
- *
- * Demonstration data only: the schema ships a deliberately unusable placeholder
- * hash, so a fresh install has no way in until somebody chooses a password.
- */
-export const DEMO_PASSWORD = "12345678"
+const localDemoPassword = import.meta.env.DEV
+  ? import.meta.env.VITE_LOCAL_DEMO_PASSWORD
+  : undefined
+
+export const DEMO_PASSWORD = localDemoPassword || "12345678"
 
 export type DemoAccount = {
   email: string
   /** What this account is for, shown under the address. */
   role: string
+}
+
+function withLocalDemoEmail(account: DemoAccount): DemoAccount {
+  if (!localDemoPassword) return account
+
+  const name = account.role.toLowerCase().replace(/[^a-z0-9]/g, "")
+  return { ...account, email: `${name}@gmail.com` }
 }
 
 export const demoAccounts: DemoAccount[] = [
@@ -38,7 +43,7 @@ export const demoAccounts: DemoAccount[] = [
   { email: "commercial@linkin.ai", role: "Commercial" },
   { email: "qc@linkin.ai", role: "Quality" },
   { email: "sourcing@linkin.ai", role: "Sourcing" },
-]
+].map(withLocalDemoEmail)
 
 /**
  * One account for each merchandiser the master schedule names after the dash
@@ -63,4 +68,4 @@ export const merchandiserAccounts: DemoAccount[] = [
   { email: "rumon@linkin.ai", role: "Rumon" },
   { email: "imtiaj@linkin.ai", role: "Imtiaj" },
   { email: "mizan@linkin.ai", role: "Mizan" },
-]
+].map(withLocalDemoEmail)

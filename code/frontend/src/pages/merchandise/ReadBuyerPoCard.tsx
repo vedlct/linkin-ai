@@ -1,64 +1,74 @@
 import { FileUp, Loader2, ScanLine } from "lucide-react"
 import { useRef, useState } from "react"
 
-import { api } from "@/lib/api"
+import { messageOf } from "@/lib/po-entry"
 import { cn } from "@/lib/utils"
-import { useUploadPoDocumentMutation, type PoDocument } from "@/services/linkin-api"
+import { useRereadPoFileMutation, useUploadPoDocumentMutation, type PoDocument } from "@/services/linkin-api"
 
 const ACCEPT = ".pdf,.xlsx,.xlsm,.csv,.png,.jpg,.jpeg,.webp,.tif,.tiff"
+const ACCEPTED_EXTENSIONS = new Set(ACCEPT.split(","))
 
-/** What the server said went wrong, in its own words where it gave any. */
-function messageOf(error: unknown, fallback: string): string {
-  if (typeof error === "object" && error !== null && "data" in error) {
-    const data = (error as { data?: { message?: unknown } }).data
-    if (data && typeof data.message === "string") return data.message
-  }
-  return fallback
-}
+type ReadResult = { file: File; error?: string; retryable: boolean }
 
-/**
- * Read the buyer's PO here, on the order form: the file is read by the same
- * OCR as everywhere else, and the form below fills from what it says.
- */
 export function ReadBuyerPoCard({
   onRead,
-  highlight,
+  onBusyChange,
+  disabled,
 }: {
-  onRead: (reading: PoDocument) => void
-  highlight?: boolean
+  onRead: (readings: PoDocument[]) => void
+  onBusyChange: (busy: boolean) => void
+  disabled: boolean
 }) {
   const input = useRef<HTMLInputElement>(null)
+  const running = useRef(false)
   const [upload] = useUploadPoDocumentMutation()
-  const [busy, setBusy] = useState<string | null>(null)
-  const [failed, setFailed] = useState<string | null>(null)
+  const [reread] = useRereadPoFileMutation()
+  const [progress, setProgress] = useState<{ current: number; total: number; file: string } | null>(null)
+  const [results, setResults] = useState<ReadResult[]>([])
   const [over, setOver] = useState(false)
 
-  const read = async (file: File) => {
-    setBusy(file.name)
-    setFailed(null)
+  const readFiles = async (files: File[]) => {
+    if (!files.length || running.current || disabled) return
+    running.current = true
+    onBusyChange(true)
+    setResults((current) => current.filter((result) => !files.includes(result.file)))
+    const readings: PoDocument[] = []
     try {
-      const result = await upload({ file })
-      if ("error" in result || !result.data) {
-        setFailed(messageOf("error" in result ? result.error : null, "The file could not be read."))
-        return
-      }
-      let staging = result.data.staging
-      // Uploaded before and never read — a reading that failed, say: read it now.
-      if (!staging && result.data.file?.file_id) {
+      // The existing reader waits for OCR. Keep one request in flight at a time.
+      for (const [index, file] of files.entries()) {
+        setProgress({ current: index + 1, total: files.length, file: file.name })
+        let error: string | undefined
+        const extension = `.${file.name.toLowerCase().split(".").at(-1)}`
+        let retryable = ACCEPTED_EXTENSIONS.has(extension)
         try {
-          const again = await api.post(`/po-documents/files/${result.data.file.file_id}/read`, null, { timeout: 300000 })
-          staging = (again.data.data.staging ?? null) as PoDocument | null
-        } catch {
-          staging = null
+          const result = await upload({ file }).unwrap()
+          let reading = result?.staging
+          const warnings = result?.warnings ?? []
+          if (!reading && result?.file?.file_id) {
+            const retry = await reread(result.file.file_id).unwrap()
+            reading = retry?.staging as PoDocument | null | undefined
+          }
+          if (reading?.confirmed_po_id || reading?.review_status === "Confirmed") {
+            error = "This buyer PO has already been confirmed."
+            retryable = false
+          } else if (reading && (reading.review_status === "Rejected" || reading.review_status === "Duplicate")) {
+            error = `This buyer PO is marked ${reading.review_status.toLowerCase()}.`
+            retryable = false
+          } else if (reading) {
+            readings.push({ ...reading, warnings: [...new Set([...reading.warnings, ...warnings])] })
+          } else {
+            error = warnings[0] ?? "Nothing could be read from this file."
+          }
+        } catch (failure) {
+          error = messageOf(failure, "The file could not be read.")
         }
+        setResults((current) => [...current, { file, error, retryable }])
       }
-      if (!staging) {
-        setFailed(result.data.warnings[0] ?? "Nothing could be read from this file.")
-        return
-      }
-      onRead(staging)
+      if (readings.length) onRead(readings)
     } finally {
-      setBusy(null)
+      running.current = false
+      setProgress(null)
+      onBusyChange(false)
     }
   }
 
@@ -72,50 +82,67 @@ export function ReadBuyerPoCard({
       onDrop={(event) => {
         event.preventDefault()
         setOver(false)
-        const file = event.dataTransfer.files[0]
-        if (file && !busy) void read(file)
+        void readFiles(Array.from(event.dataTransfer.files))
       }}
       className={cn(
         "flex flex-wrap items-center gap-3 rounded-3xl border-2 border-dashed px-5 py-4 transition",
-        over || highlight
+        over
           ? "border-indigo-400 bg-indigo-50 dark:border-indigo-400/60 dark:bg-indigo-400/10"
-          : "border-sky-300 bg-sky-50/60 dark:border-sky-400/30 dark:bg-sky-400/5"
+          : "border-indigo-400/70 bg-indigo-50/60 dark:border-indigo-400/40 dark:bg-indigo-400/5"
       )}
     >
       <span className="grid size-11 place-items-center rounded-2xl bg-sky-600 text-white shadow-sm">
-        {busy ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <ScanLine className="size-5" aria-hidden />}
+        {progress ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <ScanLine className="size-5" aria-hidden />}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold">
-          {busy ? `Reading ${busy}…` : "Have the buyer's PO? Read it and the form fills itself"}
+        <p className="text-sm font-semibold" role="status">
+          {progress ? `Reading ${progress.current} of ${progress.total}: ${progress.file}` : "Read buyer POs to fill in the order form"}
         </p>
         <p className="text-xs text-muted-foreground">
-          {busy
-            ? "This takes a few seconds for a PDF, longer for a scan."
-            : "Drop it here, or choose it — PDF, Excel (.xlsx, .xlsm), CSV, or a photo or scan of the PO."}
+          Choose or drop one or more PDF, Excel, CSV or image files.
         </p>
-        {failed ? <p className="mt-1 text-xs font-medium text-rose-600 dark:text-rose-300">{failed}</p> : null}
       </div>
       <button
         type="button"
-        disabled={Boolean(busy)}
+        disabled={disabled || Boolean(progress)}
         onClick={() => input.current?.click()}
         className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-sky-700 disabled:opacity-60"
       >
         <FileUp className="size-3.5" aria-hidden />
-        {busy ? "Reading…" : "Read a buyer PO"}
+        {progress ? "Reading…" : "Read a buyer PO"}
       </button>
       <input
         ref={input}
         type="file"
         accept={ACCEPT}
+        multiple
         className="hidden"
         onChange={(event) => {
-          const file = event.target.files?.[0]
+          const files = Array.from(event.target.files ?? [])
           event.target.value = ""
-          if (file) void read(file)
+          void readFiles(files)
         }}
       />
+      {results.length > 0 ? (
+        <ul className="w-full space-y-1 text-xs" aria-label="Buyer PO reading results">
+          {results.map(({ file, error, retryable }, index) => (
+            <li key={index} className={error ? "text-rose-700 dark:text-rose-300" : "text-muted-foreground"}>
+              {file.name} — {error ?? "Read"}
+              {error && retryable ? (
+                <button
+                  type="button"
+                  disabled={disabled || Boolean(progress)}
+                  onClick={() => void readFiles([file])}
+                  className="ml-2 font-semibold underline disabled:opacity-50"
+                  aria-label={`Retry ${file.name}`}
+                >
+                  Retry
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   )
 }

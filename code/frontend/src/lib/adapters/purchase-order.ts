@@ -203,6 +203,9 @@ export function toPurchaseOrder(row: ApiPurchaseOrder): PurchaseOrder {
  */
 export type CreateOrderRequest = {
   po_number?: string
+  buyer_po_numbers?: string[]
+  buyer_po_sources?: { file_id: number; style_key: string }[]
+  items?: { colour_id: number; size_id: number; order_qty: number }[]
   buyer_id: number
   style_id?: number | null
   gauge_id?: number | null

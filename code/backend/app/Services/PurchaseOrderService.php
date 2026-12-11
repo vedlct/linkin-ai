@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Exceptions\DomainRuleException;
+use App\Models\PoExternalReference;
 use App\Models\PurchaseOrder;
+use App\Models\SourceFile;
 use App\Services\MasterSchedule\ScheduleApprovals;
 use App\Services\MasterSchedule\ScheduleOrderRules;
 use App\Services\MasterSchedule\ScheduleColours;
@@ -11,6 +13,7 @@ use App\Services\MasterSchedule\ScheduleRow;
 use App\Support\ActingContext;
 use App\Support\StoredProcedure;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Creating and amending buyer orders.
@@ -51,6 +54,7 @@ class PurchaseOrderService
     {
         return DB::transaction(function () use ($input) {
             $companyId = ActingContext::companyId();
+            $sourceKeys = $this->unusedBuyerPoSourceKeys($input['buyer_po_sources'] ?? []);
 
             // A caller may supply their own number — buyers often dictate one —
             // but if they do not, the company's series provides the next.
@@ -85,9 +89,66 @@ class PurchaseOrderService
             ScheduleOrderRules::followProductionStatus($order);
 
             $this->replaceItems($order, $input['items'] ?? []);
+            foreach ($input['buyer_po_numbers'] ?? [] as $buyerNumber) {
+                PoExternalReference::query()->firstOrCreate([
+                    'po_id' => $order->getKey(),
+                    'ref_type' => 'buyer_po',
+                    'ref_value' => $buyerNumber,
+                ]);
+            }
+            if ($sourceKeys !== []) {
+                DB::table('po_buyer_document_sources')->insert(array_map(fn (string $key) => [
+                    'company_id' => $companyId,
+                    'source_key' => $key,
+                    'po_id' => $order->getKey(),
+                ], $sourceKeys));
+            }
 
             return $order->refresh();
-        });
+        }, 3);
+    }
+
+    /** Lock the source files while checking and claiming their styles in the create transaction. */
+    private function unusedBuyerPoSourceKeys(array $sources): array
+    {
+        if ($sources === []) {
+            return [];
+        }
+
+        $ids = array_unique(array_column($sources, 'file_id'));
+        $files = SourceFile::query()
+            ->whereIn('file_id', $ids)
+            ->whereHas('staging')
+            ->withExists(['staging as already_confirmed' => fn ($query) => $query->whereNotNull('confirmed_po_id')])
+            ->orderBy('file_id')
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('file_id');
+        if ($files->count() !== count($ids)) {
+            throw new DomainRuleException('A source PO file is no longer available. Read the batch again.', 'buyer_po_source_unavailable', 409);
+        }
+
+        $keys = [];
+        foreach ($sources as $source) {
+            $file = $files[$source['file_id']];
+            if ($file->already_confirmed) {
+                throw new DomainRuleException('The file '.$file->file_name.' has already been confirmed as a purchase order.', 'buyer_po_source_used', 409);
+            }
+            $style = Str::lower(Str::squish((string) $source['style_key']));
+            $keys[] = hash('sha256', ($file->checksum_sha256 ?? 'file:'.$file->file_id)."\0".$style);
+        }
+
+        $existing = DB::table('po_buyer_document_sources as source')
+            ->join('purchase_orders as po', 'po.po_id', '=', 'source.po_id')
+            ->where('source.company_id', ActingContext::companyId())
+            ->whereIn('source.source_key', $keys)
+            ->lockForUpdate()
+            ->value('po.po_number');
+        if ($existing !== null) {
+            throw new DomainRuleException('A source PO for this style is already included in order '.$existing.'.', 'buyer_po_source_used', 409);
+        }
+
+        return array_values(array_unique($keys));
     }
 
     /**

@@ -16,7 +16,8 @@ class PoCsvReadingTest extends TestCase
         ['token' => $merch] = $this->signIn('merch@linkin.ai', companyId: 1);
         $style = 'CSVREAD-'.$this->unique();
 
-        $csv = "PURCHASE ORDER,\nPO Number,45{$this->unique()}\nStyle No,{$style}\nOrder Quantity,2500\nDelivery Date,2026-12-15\n";
+        $csv = "PURCHASE ORDER,\nPO Number,45{$this->unique()}\nStyle No,{$style}\nOrder Quantity,2500\n"
+            ."Delivery Date,2026-12-15\nProposed Inspection Date,2026-12-10\nYarn Composition,60% Cotton / 40% Polyester\n";
         $file = UploadedFile::fake()->createWithContent('buyer-po-'.$this->unique().'.csv', $csv);
 
         $read = $this->post('/api/v1/po-documents', ['file' => $file], $this->as($merch) + ['Accept' => 'application/json'])
@@ -27,5 +28,7 @@ class PoCsvReadingTest extends TestCase
         $fields = collect($read['fields'])->pluck('value', 'field_key');
         $this->assertSame($style, $read['style_no'] ?? $fields['style_no'] ?? null);
         $this->assertEquals(2500, (float) ($read['order_qty'] ?? $fields['order_qty']));
+        $this->assertSame('2026-12-10', $fields['inspection_date']);
+        $this->assertSame('60% Cotton / 40% Polyester', $fields['composition']);
     }
 }

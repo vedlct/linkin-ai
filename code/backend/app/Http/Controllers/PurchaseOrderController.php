@@ -637,6 +637,11 @@ class PurchaseOrderController extends Controller
 
         return $request->validate([
             'po_number' => ['nullable', 'string', 'max:40'],
+            'buyer_po_numbers' => ['sometimes', 'array'],
+            'buyer_po_numbers.*' => ['required', 'string', 'max:80'],
+            'buyer_po_sources' => ['sometimes', 'array'],
+            'buyer_po_sources.*.file_id' => ['required', 'integer'],
+            'buyer_po_sources.*.style_key' => ['present', 'nullable', 'string', 'max:1000'],
             // On a new order the buyer may come from BYR NAME instead.
             'buyer_id' => [$creating ? 'required_without:schedule_buyer_label' : 'sometimes', 'nullable', 'integer'],
             'style_id' => ['nullable', 'integer'],

@@ -37,6 +37,11 @@ use App\Support\Otsl;
  */
 class PoExtractor
 {
+    private const HEADER_ALIASES = [
+        'inspection_date' => ['proposed inspection date', 'proposed insp date', 'proposed insp dt'],
+        'composition' => ['yarn composition', 'yarn composition in %'],
+    ];
+
     /** A label matched word for word. */
     private const EXACT = 100.0;
 
@@ -118,7 +123,10 @@ class PoExtractor
             if ($field->is_line_field) {
                 $this->lineSynonyms[$field->field_key] = $field->synonymList();
             } else {
-                $this->headerSynonyms[$field->field_key] = $field->synonymList();
+                $this->headerSynonyms[$field->field_key] = array_merge(
+                    $field->synonymList(),
+                    self::HEADER_ALIASES[$field->field_key] ?? [],
+                );
             }
 
             if (! $field->is_line_field && $field->pattern) {

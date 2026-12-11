@@ -6,7 +6,8 @@ import {
   FileUp,
   Sparkles,
 } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { Tabs } from "radix-ui"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import {
   Controller,
   useForm,
@@ -57,6 +58,7 @@ import {
 } from "@/services/linkin-api"
 import type { SchedulePendingChange } from "@/types/modules"
 import { ReadBuyerPoCard } from "@/pages/merchandise/ReadBuyerPoCard"
+import { buyerPoDraftItems, groupBuyerPoReadings, type BuyerPoDraft } from "@/lib/buyer-po-batch"
 import { stylesOf } from "@/lib/po-styles"
 
 /**
@@ -149,10 +151,12 @@ function ReadingBanner({
   reading,
   style,
   styleLink,
+  draft,
 }: {
   reading: PoDocument
   style: string | null
-  styleLink: (style: string) => string
+  styleLink?: (style: string) => string
+  draft?: BuyerPoDraft
 }) {
   const styles = stylesOf(reading)
   const lines = reading.lines.filter(
@@ -189,26 +193,39 @@ function ReadingBanner({
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">
-            Filled from the buyer PO · {reading.file_name}
+            {draft && draft.sources.length > 1
+              ? `Filled from ${draft.sources.length} merged buyer POs`
+              : `Filled from the buyer PO · ${reading.file_name ?? ""}`}
           </p>
           <p className="text-xs text-muted-foreground">
             {reading.buyer ??
               reading.detected_buyer_text ??
               "Buyer not recognised"}
-            {reading.po_number ? ` · PO ${reading.po_number}` : ""}
-            {style ? ` · style ${style}` : ""} — every box below holds what the
-            reader found. Check them against the PO, then save.
+            {!draft && reading.po_number ? ` · PO ${reading.po_number}` : ""}
+            {(draft?.style || style) ? ` · style ${draft?.style || style}` : ""} — check the form against the source before saving.
           </p>
         </div>
-        <Link
+        {!draft ? <Link
           to="/merchandise/orders/new?upload=1"
           className="inline-flex items-center gap-1 rounded-xl border border-sky-300 bg-white px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-50 dark:border-sky-400/30 dark:bg-transparent dark:text-sky-200"
         >
           <FileUp className="size-3.5" aria-hidden />
           Read another PO
-        </Link>
+        </Link> : null}
       </div>
-      {styles.length > 1 ? (
+      {draft ? (
+        <ul className="space-y-1 border-b border-sky-200 px-5 py-3 text-xs dark:border-sky-400/25" aria-label="Source buyer POs">
+          {draft.sources.map(({ id, document, quantity }) => (
+            <li key={id}>
+              {document.po_number ? `PO ${document.po_number} · ` : ""}
+              {document.file_name ?? `File ${document.file_id}`} · {quantity === null ? "Quantity unread" : `${quantity.toLocaleString()} pcs`}
+              {document.delivery_date ? ` · Delivery ${document.delivery_date.slice(0, 10)}` : ""}
+              {document.unit_price != null ? ` · Unit price ${[document.currency_code, document.unit_price].filter(Boolean).join(" ")}` : ""}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {styleLink && styles.length > 1 ? (
         <div className="flex flex-wrap items-center gap-1.5 border-b border-sky-200 px-5 py-2.5 text-xs dark:border-sky-400/25">
           <span className="mr-1 font-semibold">
             {styles.length} styles on this PO — an order each:
@@ -695,9 +712,10 @@ export function PoEntryPage() {
   })
 
   // A buyer PO the reader read, opened here from My PO: ?reading=<id>&style=<one of its styles>.
-  const [search, setSearch] = useSearchParams()
+  const [search] = useSearchParams()
   const { user } = useAuth()
   const readingId = editing ? 0 : Number(search.get("reading") ?? 0)
+  const uploadMode = !editing && !readingId && search.get("upload") === "1"
   const readingStyle = search.get("style")
   const merchandiser = search.get("merch") || user?.name || ""
   // Back to where the order was opened from: My PO, or the PO list.
@@ -716,6 +734,7 @@ export function PoEntryPage() {
   const {
     register,
     handleSubmit,
+    getValues,
     reset,
     control,
     formState: { errors },
@@ -725,6 +744,14 @@ export function PoEntryPage() {
   const [yarnSource, setYarnSource] = useState<
     "local" | "imported" | "both" | null
   >(null)
+  const batchDocuments = useRef<PoDocument[]>([])
+  const savedSources = useRef(new Set<string>())
+  const draftEdits = useRef(new Map<string, { fields: PurchaseOrderFormValues; yarnSource: typeof yarnSource }>())
+  const [drafts, setDrafts] = useState<BuyerPoDraft[]>([])
+  const [activeDraftId, setActiveDraftId] = useState("")
+  const [batchReading, setBatchReading] = useState(false)
+  const draftIndex = uploadMode ? drafts.findIndex((draft) => draft.id === activeDraftId) : -1
+  const activeDraft = drafts[draftIndex]
 
   // The row's colour: every colour and the red lettering for management, the
   // GM and the administrator; YELLOW (new insert) or BLUE (amendment) for a merchandiser.
@@ -745,6 +772,64 @@ export function PoEntryPage() {
     () => new Map(fields.map((field) => [field.field_key, field])),
     [fields]
   )
+  const buyerLabels = useMemo(() => {
+    const options = byKey.get("schedule_buyer_label")?.options
+    return options && "suggest" in options ? options.suggest.map(String) : []
+  }, [byKey])
+
+  const defaultsFor = (draft: BuyerPoDraft) => {
+    const defaults = getReadingFormValues(draft.reading, poForm?.fields ?? [], reference, {
+      merchandiser,
+      labels: buyerLabels,
+    })
+    defaults.order_qty = draft.quantity === null ? "" : String(draft.quantity)
+    if (draft.composition && "composition" in defaults) defaults.composition = draft.composition
+    if (draft.needsNewNumber) {
+      const sourceNote = draft.poNumbers.length > 0 ? `BUYER PO: ${draft.poNumbers.join(", ")}` : ""
+      const existingNote = draft.reading.fields.find((field) => field.field_key === "remarks")?.value?.trim()
+      defaults.po_number = ""
+      const remarks = [sourceNote, existingNote].filter(Boolean).join("\n")
+      defaults.remarks = remarks.length <= 1000 ? remarks : existingNote ?? ""
+    }
+    if (draft.sources.length > 1) {
+      const documents = draft.sources.map(({ document }) => document)
+      if (new Set(documents.map((document) => document.delivery_date).filter(Boolean)).size > 1) {
+        defaults.delivery_date = ""
+      }
+      const currencies = new Set(documents.map((document) => document.currency_code).filter(Boolean))
+      if (currencies.size > 1) defaults.currency = ""
+      if (currencies.size > 1 || new Set(documents.flatMap((document) => document.unit_price == null ? [] : [Number(document.unit_price)])).size > 1) {
+        defaults.unit_price = ""
+      }
+    }
+    return defaults
+  }
+
+  const rememberDraft = () => {
+    if (!activeDraft) return
+    const defaults = defaultsFor(activeDraft)
+    const fields = Object.fromEntries(Object.entries(getValues()).filter(([key, value]) => value !== defaults[key]))
+    draftEdits.current.set(activeDraft.id, { fields, yarnSource })
+  }
+
+  const openDraft = (draft: BuyerPoDraft) => {
+    const edits = draftEdits.current.get(draft.id)
+    setActiveDraftId(draft.id)
+    setYarnSource(edits?.yarnSource ?? null)
+    reset({ ...defaultsFor(draft), ...edits?.fields })
+  }
+
+  const addReadings = (readings: PoDocument[]) => {
+    const documents = new Map(batchDocuments.current.map((doc) => [doc.file_id, doc]))
+    for (const reading of readings) documents.set(reading.file_id, reading)
+    batchDocuments.current = [...documents.values()]
+    const next = groupBuyerPoReadings(batchDocuments.current, savedSources.current)
+    const selected = next.find((draft) => draft.id === activeDraftId) ?? next[0]
+    if (!selected) return
+    rememberDraft()
+    setDrafts(next)
+    openDraft(selected)
+  }
 
   // The tab is named after the page, as PageHeader names every other one.
   const pageTitle = editing
@@ -774,20 +859,15 @@ export function PoEntryPage() {
   // Or the reading's values, once the reading, the form and the lists are in.
   useEffect(() => {
     if (!editing && reading && poForm && reference) {
-      const options = poForm.fields.find(
-        (field) => field.field_key === "schedule_buyer_label"
-      )?.options
-      const labels =
-        options && "suggest" in options ? options.suggest.map(String) : []
       reset(
         getReadingFormValues(reading, poForm.fields, reference, {
           style: readingStyle,
           merchandiser,
-          labels,
+          labels: buyerLabels,
         })
       )
     }
-  }, [editing, reading, poForm, reference, readingStyle, merchandiser, reset])
+  }, [editing, reading, poForm, reference, readingStyle, merchandiser, buyerLabels, reset])
 
   const qty = Number(values.order_qty || 0)
   const minutes = Number(values.costing_minutes || 0)
@@ -802,6 +882,7 @@ export function PoEntryPage() {
   const percent = Math.round((sheetFilled / SHEET_FIELDS.length) * 100)
 
   const onSubmit = async (submitted: PurchaseOrderFormValues) => {
+    if (batchReading || creating || updating) return
     // A merchandiser's order is theirs: their name is the merchandiser, and
     // follows the dash in BYR NAME as the sheet writes it.
     if (!editing && user?.role === "merchandising_user" && user.name) {
@@ -826,7 +907,14 @@ export function PoEntryPage() {
 
     const result = editing
       ? await updateOrder({ id: id!, ...outcome.request })
-      : await createOrder(outcome.request)
+      : await createOrder({
+          ...outcome.request,
+          ...(activeDraft?.poNumbers.length ? { buyer_po_numbers: activeDraft.poNumbers } : {}),
+          ...(activeDraft ? { buyer_po_sources: activeDraft.sources.map(({ document, styleKey }) => ({
+            file_id: document.file_id,
+            style_key: styleKey,
+          })), items: buyerPoDraftItems(activeDraft, Number(outcome.request.order_qty)) } : {}),
+        })
 
     if ("error" in result || !result.data) {
       toast.error(
@@ -859,6 +947,16 @@ export function PoEntryPage() {
       )
     }
 
+    if (activeDraft) {
+      for (const source of activeDraft.sources) savedSources.current.add(source.id)
+      draftEdits.current.delete(activeDraft.id)
+      const pending = drafts.filter((draft) => draft.id !== activeDraft.id)
+      if (pending.length > 0) {
+        setDrafts(pending)
+        openDraft(pending[Math.min(draftIndex, pending.length - 1)])
+        return
+      }
+    }
     navigate(backTo)
   }
 
@@ -941,7 +1039,7 @@ export function PoEntryPage() {
 
   return (
     <form
-      onSubmit={handleSubmit(onSubmit, onInvalid)}
+      onSubmit={(event) => void handleSubmit(onSubmit, onInvalid)(event)}
       className="space-y-4 pb-24"
     >
       {/* The hero: what this is, how far along, and the other way in. */}
@@ -997,22 +1095,45 @@ export function PoEntryPage() {
         </div>
       </div>
 
-      {!editing && !readingId ? (
-        <ReadBuyerPoCard
-          highlight={search.get("upload") === "1"}
-          onRead={(read) => {
-            // The form fills from the reading: the first style, where the PO holds several.
-            const next = new URLSearchParams(search)
-            next.delete("upload")
-            next.set("reading", String(read.staging_id))
-            const styles = stylesOf(read)
-            if (styles.length > 1) next.set("style", styles[0])
-            else next.delete("style")
-            setSearch(next, { replace: true })
-          }}
-        />
+      {uploadMode ? (
+        <ReadBuyerPoCard onRead={addReadings} onBusyChange={setBatchReading} disabled={busy} />
       ) : null}
 
+      {activeDraft ? (
+        <Tabs.Root
+          value={activeDraft.id}
+          activationMode="manual"
+          onValueChange={(id) => {
+            const selected = drafts.find((draft) => draft.id === id)
+            if (!selected || busy || batchReading) return
+            rememberDraft()
+            openDraft(selected)
+          }}
+        >
+          <Tabs.List aria-label="Buyer PO styles" className="flex gap-2 overflow-x-auto rounded-2xl border border-border bg-muted/40 p-2">
+            {drafts.map((draft, index) => (
+              <Tabs.Trigger
+                key={draft.id}
+                value={draft.id}
+                id={`buyer-po-tab-${index}`}
+                aria-controls="buyer-po-form"
+                disabled={busy || batchReading}
+                className="shrink-0 rounded-xl border border-transparent px-3 py-2 text-left text-sm text-muted-foreground transition hover:bg-background hover:text-foreground data-[state=active]:border-primary/30 data-[state=active]:bg-background data-[state=active]:text-foreground"
+              >
+                <span className="block font-semibold">{draft.style || "Style not read"}</span>
+                <span className="block max-w-52 truncate text-xs" title={[draft.inspectionDate, draft.composition].filter(Boolean).join(" · ")}>
+                  {[draft.inspectionDate, draft.composition].filter(Boolean).join(" · ") || "Check the source fields"}
+                </span>
+                <span className="block max-w-52 truncate text-xs">
+                  {draft.sources.length > 1 ? `${draft.sources.length} POs · ${draft.sources[0].document.buyer ?? ""}` : draft.poNumbers[0] || draft.sources[0].document.file_name}
+                </span>
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+        </Tabs.Root>
+      ) : null}
+
+      {activeDraft ? <ReadingBanner reading={activeDraft.reading} style={null} draft={activeDraft} /> : null}
       {reading ? (
         <ReadingBanner
           reading={reading}
@@ -1052,7 +1173,12 @@ export function PoEntryPage() {
         ))}
       </nav>
 
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
+      <div
+        className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]"
+        id={activeDraft ? "buyer-po-form" : undefined}
+        role={activeDraft ? "tabpanel" : undefined}
+        aria-labelledby={activeDraft ? `buyer-po-tab-${draftIndex}` : undefined}
+      >
         <div className="space-y-4">
           {ENTRY_SECTIONS.map((section) => {
             if (section.pairs) {
@@ -1249,7 +1375,7 @@ export function PoEntryPage() {
           >
             Cancel
           </Button>
-          <Button type="submit" className="rounded-xl px-5" disabled={busy}>
+          <Button type="submit" className="rounded-xl px-5" disabled={busy || batchReading}>
             {busy
               ? "Saving…"
               : editing
