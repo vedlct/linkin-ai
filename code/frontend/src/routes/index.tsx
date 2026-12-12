@@ -92,6 +92,7 @@ import { YarnSwatchCardsPage } from "@/pages/yarn/YarnSwatchCardsPage"
 import { YarnPiHandoversPage } from "@/pages/yarn/flow/YarnPiHandoversPage"
 import { YarnQcConfirmPage } from "@/pages/yarn/flow/YarnQcConfirmPage"
 import { YarnReceiveDeliveryPage } from "@/pages/yarn/flow/YarnReceiveDeliveryPage"
+import { ConsumptionHandovers } from "@/pages/design/ConsumptionHandovers"
 
 const basename = import.meta.env.BASE_URL === "/" ? "/" : import.meta.env.BASE_URL.replace(/\/$/, "")
 
@@ -379,6 +380,7 @@ export const router = createBrowserRouter([
                 path: "/quality/yarn",
                 element: <QualityYarnQcPage />,
               },
+              { path: "/quality/consumption", element: <ConsumptionHandovers door="quality" /> },
             ],
           },
           {
@@ -571,6 +573,7 @@ export const router = createBrowserRouter([
                 path: "/yarn/receipt",
                 element: <YarnReceiveDeliveryPage />,
               },
+              { path: "/yarn/consumption", element: <ConsumptionHandovers door="yarn" /> },
               {
                 path: "/yarn/inspection",
                 element: <YarnQcConfirmPage />,

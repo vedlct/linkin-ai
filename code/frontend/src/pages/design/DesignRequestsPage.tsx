@@ -47,6 +47,8 @@ import { makeDesignerDraft, type DesignerDraft } from "./designer-yarn-draft"
 import { DesignerYarnSheet } from "./DesignerYarnSheet"
 import { MerchandisingYarnBreakdown } from "./MerchandisingYarnBreakdown"
 import "./yarn-sheets.css"
+import { ConsumptionExportButtons } from "./ConsumptionExportButtons"
+import { ConsumptionHandovers } from "./ConsumptionHandovers"
 
 /**
  * What one garment takes.
@@ -89,6 +91,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
   const [filter, setFilter] = useState(queue === "design" ? "With Design" : "Everything")
   const [search, setSearch] = useState("")
   const [openId, setOpenId] = useState<number | null>(null)
+  const [selectedSheets, setSelectedSheets] = useState<number[]>([])
 
   const requests = useGetDesignRequestsQuery(queue === "all" || queue === "merchandise" ? undefined : { queue })
   const summary = useGetDesignQueueSummaryQuery(undefined)
@@ -488,7 +491,17 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
           description="Merchandising asks for a style's consumption; Design works out what one garment takes."
         />
       ) : (
-        <DataTable columns={columns} data={rows} searchable={false} />
+        <>
+          {isMerchandising && <div className="mb-3 flex flex-wrap items-center gap-3">
+            <Button size="sm" variant="outline" onClick={() => setSelectedSheets(rows.map((row) => row.id))}>Select visible sheets</Button>
+            <Button size="sm" variant="ghost" onClick={() => setSelectedSheets([])}>Clear selection</Button>
+            <ConsumptionExportButtons ids={selectedSheets} />
+          </div>}
+          <DataTable columns={isMerchandising ? [{
+            key: "selected", header: "Select", sortable: false, filterable: false,
+            render: (row: DesignRequest) => <input type="checkbox" aria-label={`Select ${row.style_no ?? row.id}`} checked={selectedSheets.includes(row.id)} onChange={(e) => setSelectedSheets((ids) => e.target.checked ? [...ids, row.id] : ids.filter((id) => id !== row.id))} />,
+          }, ...columns] : columns} data={rows} searchable={false} />
+        </>
       )}
 
       {activeRequest ? (
@@ -521,6 +534,8 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
           <EmptyState title="This sheet could not be opened" description={messageOf(detail.error, "The server did not answer.")} />
         ) : <LoadingState />
       ) : null}
+
+      {isMerchandising && <ConsumptionHandovers door="merchandise" />}
 
       <RecordFormModal
         open={raiseShown}

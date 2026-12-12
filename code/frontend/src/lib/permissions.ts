@@ -209,6 +209,7 @@ export const dashboardNavigation: NavigationItem[] = [
     // confirmed, and the inventory read.
     children: [
       { label: "PI Handovers", to: "/yarn/pis", icon: FileText },
+      { label: "Consumption Handovers", to: "/yarn/consumption", icon: FileText },
       { label: "Receive Yarn", to: "/yarn/receipt", icon: Truck },
       { label: "QC Confirmation", to: "/yarn/inspection", icon: ClipboardCheck },
       { label: "Yarn Inventory", to: "/yarn/inventory", icon: BookOpen },
@@ -328,6 +329,7 @@ export const dashboardNavigation: NavigationItem[] = [
       { label: "Inspections", to: "/quality/dashboard", icon: ClipboardCheck },
       { label: "Defect Analysis", to: "/quality/defects", icon: BarChart3 },
       { label: "Yarn QC", to: "/quality/yarn", icon: Cable },
+      { label: "Consumption QC", to: "/quality/consumption", icon: ClipboardCheck },
     ],
   },
   {

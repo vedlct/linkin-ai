@@ -4,6 +4,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BudgetController;
 use App\Http\Controllers\CapacityController;
 use App\Http\Controllers\ConsumptionController;
+use App\Http\Controllers\ConsumptionHandoverController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentProgressController;
 use App\Http\Controllers\DesignRequestController;
@@ -171,6 +172,16 @@ Route::prefix('v1')->group(function () {
         // sourcing then buys against.
         Route::get('design-requests/{id}/breakdowns', [DesignRequestController::class, 'breakdowns'])
             ->middleware('module:merchandise');
+        Route::get('consumption-handovers', [ConsumptionHandoverController::class, 'index'])
+            ->middleware('module:merchandise|yarn|quality');
+        Route::post('design-requests/{id}/send-to-yarn', [ConsumptionHandoverController::class, 'send'])
+            ->middleware('module:merchandise,write')->whereNumber('id');
+        Route::post('consumption-handovers/{id}/receive', [ConsumptionHandoverController::class, 'receive'])
+            ->middleware('module:yarn,write')->whereNumber('id');
+        Route::post('consumption-handovers/{id}/qc', [ConsumptionHandoverController::class, 'inspect'])
+            ->middleware('module:quality,write')->whereNumber('id');
+        Route::post('consumption-handovers/{id}/share', [ConsumptionHandoverController::class, 'share'])
+            ->middleware('module:yarn,write')->whereNumber('id');
         Route::middleware('module:merchandise,write')->group(function () {
             Route::put('design-requests/{id}/breakdowns', [DesignRequestController::class, 'saveBreakdown']);
             Route::post('design-requests', [DesignRequestController::class, 'store']);

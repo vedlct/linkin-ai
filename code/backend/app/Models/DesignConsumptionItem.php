@@ -70,7 +70,7 @@ class DesignConsumptionItem extends BaseModel
     protected function casts(): array
     {
         return [
-            'consumption_per_unit' => 'decimal:5',
+            'consumption_per_unit' => 'decimal:8',
             'wastage_pct' => 'decimal:2',
             'gross_per_unit' => 'decimal:5',
         ];

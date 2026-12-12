@@ -410,6 +410,9 @@ class DesignRequestService
     ): array {
         return DB::transaction(function () use ($request, $poNumber, $calculationDate, $quantities, $suppliers) {
             $request = $this->lockCurrent($request);
+            if (DB::table('consumption_handovers')->where('request_id', $request->getKey())->where('po_number', $poNumber)->exists()) {
+                throw new DomainRuleException('This breakdown has been sent to Yarn. Create a sheet revision to change it.', 'already_sent', 409);
+            }
             if (! in_array($request->status, ['Submitted', 'Approved'], true)) {
                 throw new DomainRuleException('Design must hand over the consumption sheet before quantities can be saved.', 'not_submitted');
             }

@@ -1,5 +1,40 @@
 # Linkin AI ERP Frontend
 
+## Local Laravel + React development (Laragon)
+
+The current application is in `code/frontend` and `code/backend`. The root
+`src` directory is the older prototype described below.
+
+Use PHP 8.4 and Node.js 22.13 or newer. Keep Laragon MySQL running.
+
+In one terminal:
+
+```powershell
+cd C:\laragon\www\linkin-ai\code\backend
+php artisan serve
+```
+
+In a second terminal:
+
+```powershell
+cd C:\laragon\www\linkin-ai
+npm run dev
+```
+
+Open http://localhost:5173. The API runs at http://127.0.0.1:8000/api/v1.
+Running `npm run dev` inside `code/frontend` also works.
+
+For a fresh installation, run `composer install` in `code/backend`, copy
+`.env.example` to `.env`, run `php artisan key:generate`, and import the ERP SQL
+dump into MySQL database `linkin_ai_erp`. Run `npm ci` in `code/frontend` and copy
+its `.env.example` to `.env.local`. Laravel's migrations do not install the ERP schema.
+
+If an existing terminal still resolves XAMPP PHP, restart the terminal or set:
+
+```powershell
+$env:Path = "C:\laragon\bin\php\php-8.4.28-nts-Win32-vs17-x64;C:\laragon\bin\nodejs\node-v22.24.0-win-x64;" + $env:Path
+```
+
 Role-based ERP frontend for knit garment operations. The app coordinates the PO workflow across Merchandising, Design, Yarn, Store, and Management with shared tables, dashboards, and local workflow state.
 
 ## What This Project Does

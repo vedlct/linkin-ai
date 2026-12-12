@@ -1,5 +1,6 @@
 import { Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
+import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import type {
@@ -37,10 +38,10 @@ const yarnFields = [
 
 type UnitTotal = Map<string, { unit: string; net: number; gross: number }>
 
-function displayTotals(totals: UnitTotal, field: "net" | "gross") {
+function displayTotals(totals: UnitTotal, field: "net" | "gross", basis = 1) {
   return (
     [...totals.values()]
-      .map((total) => `${sheetNumber(total[field])} ${total.unit}`)
+      .map((total) => `${sheetNumber(total[field] * basis)} ${total.unit}`)
       .join(" + ") || dash
   )
 }
@@ -64,6 +65,7 @@ export function DesignerYarnSheet({
   sizes: ReferenceOption[]
   busy: boolean
 }) {
+  const [basis, setBasis] = useState(12)
   const details = draft?.details ?? request.sheet_details
   const lines =
     draft?.lines ??
@@ -71,7 +73,9 @@ export function DesignerYarnSheet({
   const originals = new Map(request.lines.map((line) => [line.id, line]))
   const groups = new Map<string, LineDraft[]>()
   const byUnit = new Map(units.map((unit) => [String(unit.id), unit]))
-  const yarnMaterials = materials.filter((material) => material.category === "Yarn")
+  const yarnMaterials = materials.filter(
+    (material) => material.category === "Yarn"
+  )
   const weightUnits = units.filter((unit) => unit.family === "weight")
   const totalsByGroup = new Map<string, UnitTotal>()
 
@@ -94,7 +98,9 @@ export function DesignerYarnSheet({
     const unit = kg
       ? "lbs"
       : (referenceUnit?.code ?? originalUnit?.uom ?? `Unit #${line.uom_id}`)
-    const net = Number(line.consumption_per_unit) * (kg === null ? 1 : kg / KILOGRAMS_PER_POUND)
+    const net =
+      Number(line.consumption_per_unit) *
+      (kg === null ? 1 : kg / KILOGRAMS_PER_POUND)
     const gross = net * (1 + Number(line.wastage_pct) / 100)
     const previous = totals.get(unitKey)
     totals.set(unitKey, {
@@ -113,10 +119,10 @@ export function DesignerYarnSheet({
         totals.has("weight")
     ) && totalsByGroup.size > 0
   const average = canAverage
-    ? `${sheetNumber([...totalsByGroup.values()].reduce((sum, totals) => sum + (totals.get("weight")?.net ?? 0), 0) / totalsByGroup.size)} lbs / pc`
+    ? `${sheetNumber(([...totalsByGroup.values()].reduce((sum, totals) => sum + (totals.get("weight")?.net ?? 0), 0) / totalsByGroup.size) * basis)} lbs / ${basis === 12 ? "dozen" : "pc"}`
     : dash
   const hasLegacy = lines.some((line) => !line.combo_name)
-  const columnCount = 9 + Number(hasLegacy) + Number(!!draft)
+  const columnCount = 10 + Number(hasLegacy) + Number(!!draft)
 
   const updateLine = (key: number, change: Partial<LineDraft>) => {
     if (draft)
@@ -157,6 +163,24 @@ export function DesignerYarnSheet({
   return (
     <div className="yarn-sheet">
       <h3 className="yarn-sheet-title">Yarn Consumption Sheet</h3>
+      <div className="my-2 flex flex-wrap items-center gap-3 text-sm">
+        <label>
+          Weight basis{" "}
+          <select
+            className="ml-2 rounded border border-input bg-background p-1"
+            aria-label="Consumption weight basis"
+            value={basis}
+            onChange={(event) => setBasis(Number(event.target.value))}
+          >
+            <option value={12}>Per dozen (12 garments)</option>
+            <option value={1}>Per piece (1 garment)</option>
+          </select>
+        </label>
+        <span className="text-xs text-muted-foreground">
+          Design supplies the unit recipe. Order quantities stay blank for
+          merchandising.
+        </span>
+      </div>
       <div className="yarn-sheet-header">
         <div className="yarn-sheet-meta">
           <span>Merchandiser</span>
@@ -219,14 +243,15 @@ export function DesignerYarnSheet({
               <th scope="col">Yarn colour code</th>
               <th scope="col">Composition</th>
               <th scope="col">Yarn count</th>
-              <th scope="col">Net weight / pc</th>
+              <th scope="col">Net weight / {basis === 12 ? "dozen" : "pc"}</th>
               <th scope="col">Unit</th>
               <th scope="col" className="text-right">
                 Waste %
               </th>
               <th scope="col" className="text-right">
-                Gross weight / pc
+                Gross weight / {basis === 12 ? "dozen" : "pc"}
               </th>
+              <th scope="col">Order qty (pcs)</th>
               {draft && (
                 <th scope="col">
                   <span className="sr-only">Actions</span>
@@ -307,11 +332,14 @@ export function DesignerYarnSheet({
                 {rows.map((line) => {
                   const original = originals.get(line.key)
                   const unit = byUnit.get(line.uom_id)
-                  const materialOptions = line.combo_name ? yarnMaterials : materials
+                  const materialOptions = line.combo_name
+                    ? yarnMaterials
+                    : materials
                   const unitOptions = line.combo_name ? weightUnits : units
                   const gross = line.consumption_per_unit
                     ? sheetNumber(
                         Number(line.consumption_per_unit) *
+                          basis *
                           (1 + Number(line.wastage_pct) / 100)
                       )
                     : dash
@@ -330,10 +358,17 @@ export function DesignerYarnSheet({
                                   String(option.id) === event.target.value
                               )
                               const defaultUnit = material?.uom_id?.toString()
-                              const chosenUnit = defaultUnit && unitOptions.some((item) => String(item.id) === defaultUnit)
-                                ? defaultUnit
-                                : line.uom_id
-                              updateLine(line.key, { material_id: event.target.value, uom_id: chosenUnit })
+                              const chosenUnit =
+                                defaultUnit &&
+                                unitOptions.some(
+                                  (item) => String(item.id) === defaultUnit
+                                )
+                                  ? defaultUnit
+                                  : line.uom_id
+                              updateLine(line.key, {
+                                material_id: event.target.value,
+                                uom_id: chosenUnit,
+                              })
                             }}
                           >
                             <option value="">Choose material</option>
@@ -416,7 +451,10 @@ export function DesignerYarnSheet({
                                   )}
                                 {sizes.map((item) => (
                                   <option key={item.id} value={item.id}>
-                                    {item.code ?? item.name ?? item.label ?? item.id}
+                                    {item.code ??
+                                      item.name ??
+                                      item.label ??
+                                      item.id}
                                   </option>
                                 ))}
                               </select>
@@ -473,21 +511,38 @@ export function DesignerYarnSheet({
                       <td className="min-w-24 text-right">
                         {draft ? (
                           <input
-                            aria-label="Net weight per piece"
+                            aria-label={
+                              basis === 12
+                                ? "Net weight per dozen"
+                                : "Net weight per piece"
+                            }
                             type="number"
                             min="0"
                             step="any"
                             className="yarn-sheet-control text-right"
                             disabled={busy}
-                            value={line.consumption_per_unit}
+                            value={
+                              line.consumption_per_unit === ""
+                                ? ""
+                                : Number(
+                                    (
+                                      Number(line.consumption_per_unit) * basis
+                                    ).toFixed(5)
+                                  )
+                            }
                             onChange={(event) =>
                               updateLine(line.key, {
-                                consumption_per_unit: event.target.value,
+                                consumption_per_unit:
+                                  event.target.value === ""
+                                    ? ""
+                                    : String(
+                                        Number(event.target.value) / basis
+                                      ),
                               })
                             }
                           />
                         ) : (
-                          sheetNumber(Number(line.consumption_per_unit))
+                          sheetNumber(Number(line.consumption_per_unit) * basis)
                         )}
                       </td>
                       <td>
@@ -504,11 +559,14 @@ export function DesignerYarnSheet({
                             }
                           >
                             <option value="">Unit</option>
-                            {line.uom_id && !unitOptions.some((item) => String(item.id) === line.uom_id) && (
-                              <option value={line.uom_id} disabled>
-                                {original?.uom ?? `Unit #${line.uom_id}`}
-                              </option>
-                            )}
+                            {line.uom_id &&
+                              !unitOptions.some(
+                                (item) => String(item.id) === line.uom_id
+                              ) && (
+                                <option value={line.uom_id} disabled>
+                                  {original?.uom ?? `Unit #${line.uom_id}`}
+                                </option>
+                              )}
                             {unitOptions.map((item) => (
                               <option key={item.id} value={item.id}>
                                 {item.code ?? item.name ?? item.id}
@@ -541,6 +599,7 @@ export function DesignerYarnSheet({
                         )}
                       </td>
                       <td className="text-right">{gross}</td>
+                      <td aria-label="Order quantity left for merchandising" />
                       {draft && (
                         <td>
                           <Button
@@ -571,11 +630,11 @@ export function DesignerYarnSheet({
                     colSpan={columnCount - 2}
                     className="text-left"
                   >
-                    Subtotal / pc
+                    Subtotal / {basis === 12 ? "dozen" : "pc"}
                   </th>
                   <td colSpan={2} className="text-right">
-                    Net {displayTotals(totals, "net")} · Gross{" "}
-                    {displayTotals(totals, "gross")}
+                    Net {displayTotals(totals, "net", basis)} · Gross{" "}
+                    {displayTotals(totals, "gross", basis)}
                   </td>
                 </tr>
               </tbody>

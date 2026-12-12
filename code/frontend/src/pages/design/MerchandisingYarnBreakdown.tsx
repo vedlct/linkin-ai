@@ -14,6 +14,10 @@ import {
 import { dash, messageOf } from "../budget/budget-format"
 import { legacyScope, localSheetDate, sheetNumber } from "./yarn-sheet-format"
 import { breakdownWeights, sumBreakdownPieces } from "./yarn-sheet-math"
+import {
+  useGetConsumptionHandoversQuery,
+  useSendConsumptionToYarnMutation,
+} from "./consumption-handover-api"
 
 const newKey = "new"
 const savedKey = (po: string) => `saved:${po}`
@@ -91,6 +95,8 @@ function BreakdownEditor({
   const [drafts, setDrafts] = useState<Record<string, DesignYarnBreakdown>>({})
   const [recentSave, setRecentSave] = useState<DesignYarnBreakdown | null>(null)
   const [saveBreakdown, saving] = useSaveDesignYarnBreakdownMutation()
+  const [sendToYarn, sending] = useSendConsumptionToYarnMutation()
+  const handovers = useGetConsumptionHandoversQuery()
   const available = recentSave
     ? [
         ...saved.filter(
@@ -110,6 +116,11 @@ function BreakdownEditor({
         ? ""
         : defaultPo
     )
+  const locked = (handovers.data ?? []).some(
+    (handover) =>
+      handover.request_id === request.id &&
+      samePo(handover.po_number, draft.po_number)
+  )
   const update = (changes: Partial<DesignYarnBreakdown>) => {
     setDrafts((previous) => ({
       ...previous,
@@ -142,8 +153,8 @@ function BreakdownEditor({
     }
   }
   const pieces = sumBreakdownPieces([...groups.keys()], draft.quantities)
-  const missingComboQuantity = [...groups.keys()].some((key) =>
-    key.startsWith("combo:") && !Object.hasOwn(draft.quantities, key)
+  const missingComboQuantity = [...groups.keys()].some(
+    (key) => key.startsWith("combo:") && !Object.hasOwn(draft.quantities, key)
   )
 
   const save = async () => {
@@ -230,13 +241,52 @@ function BreakdownEditor({
           type="button"
           size="sm"
           className="ml-auto"
-          disabled={saving.isLoading}
+          disabled={saving.isLoading || locked}
           onClick={() => void save()}
         >
           <Save /> {saving.isLoading ? "Saving…" : "Save breakdown"}
         </Button>
       </div>
       <h3 className="yarn-sheet-title">Yarn Breakdown</h3>
+      <div className="my-3 flex flex-wrap items-center gap-3">
+        <Button
+          type="button"
+          size="sm"
+          disabled={
+            sending.isLoading ||
+            locked ||
+            saving.isLoading ||
+            request.status !== "Approved" ||
+            !original?.po_number ||
+            !!drafts[active] ||
+            missingComboQuantity ||
+            !pieces
+          }
+          onClick={async () => {
+            try {
+              await sendToYarn({
+                id: request.id,
+                po_number: draft.po_number,
+              }).unwrap()
+              toast.success(
+                "Final breakdown sent to the yarn controller. Track receipt and QC below."
+              )
+            } catch (error) {
+              toast.error(messageOf(error, "The breakdown was not sent."))
+            }
+          }}
+        >
+          {locked
+            ? "Sent to Yarn"
+            : sending.isLoading
+              ? "Sending…"
+              : "Send to Yarn"}
+        </Button>
+        <p className="text-xs text-muted-foreground">
+          Save a named PO and every combo quantity, then approve the sheet.
+          Sending locks this PO breakdown; corrections need a revision.
+        </p>
+      </div>
       <div className="yarn-sheet-header">
         <label className="yarn-sheet-meta">
           <span>PO No.</span>
@@ -247,7 +297,7 @@ function BreakdownEditor({
             maxLength={40}
             value={draft.po_number}
             readOnly={active !== newKey}
-            disabled={saving.isLoading}
+            disabled={saving.isLoading || locked}
             onChange={(event) => update({ po_number: event.target.value })}
           />
         </label>
@@ -265,7 +315,7 @@ function BreakdownEditor({
             type="date"
             className="yarn-sheet-control"
             value={draft.calculation_date ?? ""}
-            disabled={saving.isLoading}
+            disabled={saving.isLoading || locked}
             onChange={(event) =>
               update({ calculation_date: event.target.value || null })
             }
@@ -343,7 +393,7 @@ function BreakdownEditor({
                           className="yarn-sheet-control"
                           maxLength={255}
                           value={draft.suppliers[line.id] ?? ""}
-                          disabled={saving.isLoading}
+                          disabled={saving.isLoading || locked}
                           onChange={(event) =>
                             update({
                               suppliers: {
@@ -364,7 +414,7 @@ function BreakdownEditor({
                             inputMode="numeric"
                             className="yarn-sheet-control text-right"
                             value={draft.quantities[key] ?? ""}
-                            disabled={saving.isLoading}
+                            disabled={saving.isLoading || locked}
                             onChange={(event) => {
                               const value = event.target.value
                               if (
@@ -429,7 +479,8 @@ function BreakdownEditor({
       )}
       {missingComboQuantity && (
         <p className="mt-2 text-xs text-muted-foreground">
-          Enter a quantity for each combo before Yarn can use this PO. Enter 0 for any unused combo.
+          Enter a quantity for each combo before Yarn can use this PO. Enter 0
+          for any unused combo.
         </p>
       )}
       {pieces === null && (
