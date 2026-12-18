@@ -1,6 +1,5 @@
 import { Plus, Trash2 } from "lucide-react"
 import { toast } from "sonner"
-import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import type {
@@ -31,17 +30,17 @@ const headerFields = [
 ] as const
 
 const yarnFields = [
-  { key: "yarn_colour_name", label: "Yarn colour name", limit: 120 },
-  { key: "yarn_colour_code", label: "Yarn colour code", limit: 80 },
+  { key: "yarn_colour_name", label: "Colour name / code", limit: 120 },
+  { key: "yarn_colour_code", label: "Name (yarn reference)", limit: 80 },
   { key: "yarn_composition", label: "Composition", limit: 255 },
 ] as const
 
-type UnitTotal = Map<string, { unit: string; net: number; gross: number }>
+type UnitTotal = Map<string, { unit: string; net: number }>
 
-function displayTotals(totals: UnitTotal, field: "net" | "gross", basis = 1) {
+function displayTotals(totals: UnitTotal) {
   return (
     [...totals.values()]
-      .map((total) => `${sheetNumber(total[field] * basis)} ${total.unit}`)
+      .map((total) => `${sheetNumber(total.net, 4)} ${total.unit}`)
       .join(" + ") || dash
   )
 }
@@ -65,7 +64,6 @@ export function DesignerYarnSheet({
   sizes: ReferenceOption[]
   busy: boolean
 }) {
-  const [basis, setBasis] = useState(12)
   const details = draft?.details ?? request.sheet_details
   const lines =
     draft?.lines ??
@@ -101,12 +99,10 @@ export function DesignerYarnSheet({
     const net =
       Number(line.consumption_per_unit) *
       (kg === null ? 1 : kg / KILOGRAMS_PER_POUND)
-    const gross = net * (1 + Number(line.wastage_pct) / 100)
     const previous = totals.get(unitKey)
     totals.set(unitKey, {
       unit,
       net: (previous?.net ?? 0) + net,
-      gross: (previous?.gross ?? 0) + gross,
     })
   }
 
@@ -119,10 +115,10 @@ export function DesignerYarnSheet({
         totals.has("weight")
     ) && totalsByGroup.size > 0
   const average = canAverage
-    ? `${sheetNumber(([...totalsByGroup.values()].reduce((sum, totals) => sum + (totals.get("weight")?.net ?? 0), 0) / totalsByGroup.size) * basis)} lbs / ${basis === 12 ? "dozen" : "pc"}`
+    ? `${sheetNumber(([...totalsByGroup.values()].reduce((sum, totals) => sum + (totals.get("weight")?.net ?? 0), 0) / totalsByGroup.size), 4)} lbs / pc`
     : dash
   const hasLegacy = lines.some((line) => !line.combo_name)
-  const columnCount = 10 + Number(hasLegacy) + Number(!!draft)
+  const columnCount = 8 + Number(hasLegacy) + Number(!!draft)
 
   const updateLine = (key: number, change: Partial<LineDraft>) => {
     if (draft)
@@ -162,39 +158,21 @@ export function DesignerYarnSheet({
 
   return (
     <div className="yarn-sheet">
-      <h3 className="yarn-sheet-title">Yarn Consumption Sheet</h3>
-      <div className="my-2 flex flex-wrap items-center gap-3 text-sm">
-        <label>
-          Weight basis{" "}
-          <select
-            className="ml-2 rounded border border-input bg-background p-1"
-            aria-label="Consumption weight basis"
-            value={basis}
-            onChange={(event) => setBasis(Number(event.target.value))}
-          >
-            <option value={12}>Per dozen (12 garments)</option>
-            <option value={1}>Per piece (1 garment)</option>
-          </select>
-        </label>
-        <span className="text-xs text-muted-foreground">
-          Design supplies the unit recipe. Order quantities stay blank for
-          merchandising.
-        </span>
-      </div>
-      <div className="yarn-sheet-header">
+      <h3 className="yarn-sheet-title">Yarn Consumption</h3>
+      <div className="yarn-sheet-header yarn-sheet-designer-header">
         <div className="yarn-sheet-meta">
-          <span>Merchandiser</span>
+          <span>Merchandiser name</span>
           <span>{request.requested_by ?? dash}</span>
         </div>
         <div className="yarn-sheet-meta">
-          <span>Buyer</span>
+          <span>Buyer name</span>
           <span>{request.buyer ?? dash}</span>
         </div>
         <div className="yarn-sheet-meta">
-          <span>Style</span>
-          <span>{request.style_no ?? dash}</span>
+          <span>Style name</span>
+          <span>{request.style_name || request.style_no || dash}</span>
         </div>
-        <label className="yarn-sheet-meta">
+        <label className="yarn-sheet-meta yarn-sheet-designer-date">
           <span>Date</span>
           {draft ? (
             <input
@@ -213,7 +191,7 @@ export function DesignerYarnSheet({
           )}
         </label>
         {headerFields.map(({ key, label, limit }) => (
-          <label key={key} className="yarn-sheet-meta">
+          <label key={key} className={`yarn-sheet-meta yarn-sheet-designer-${key}`}>
             <span>{label}</span>
             {draft ? (
               <input
@@ -228,7 +206,7 @@ export function DesignerYarnSheet({
             )}
           </label>
         ))}
-        <div className="yarn-sheet-meta">
+        <div className="yarn-sheet-meta yarn-sheet-designer-average">
           <span>Average Weight</span>
           <span>{average}</span>
         </div>
@@ -237,21 +215,15 @@ export function DesignerYarnSheet({
         <table className="yarn-sheet-grid min-w-[60rem]">
           <thead>
             <tr>
-              <th scope="col">Material</th>
-              {hasLegacy && <th scope="col">Colour / size scope</th>}
-              <th scope="col">Yarn colour name</th>
-              <th scope="col">Yarn colour code</th>
+              <th scope="col">Colour name / code</th>
+              <th scope="col">Name</th>
+              <th scope="col" className="text-right">Net weight / pc</th>
+              <th scope="col" className="text-right">Wastage %</th>
               <th scope="col">Composition</th>
               <th scope="col">Yarn count</th>
-              <th scope="col">Net weight / {basis === 12 ? "dozen" : "pc"}</th>
+              <th scope="col">Material</th>
               <th scope="col">Unit</th>
-              <th scope="col" className="text-right">
-                Waste %
-              </th>
-              <th scope="col" className="text-right">
-                Gross weight / {basis === 12 ? "dozen" : "pc"}
-              </th>
-              <th scope="col">Order qty (pcs)</th>
+              {hasLegacy && <th scope="col">Colour / size scope</th>}
               {draft && (
                 <th scope="col">
                   <span className="sr-only">Actions</span>
@@ -336,15 +308,115 @@ export function DesignerYarnSheet({
                     ? yarnMaterials
                     : materials
                   const unitOptions = line.combo_name ? weightUnits : units
-                  const gross = line.consumption_per_unit
-                    ? sheetNumber(
-                        Number(line.consumption_per_unit) *
-                          basis *
-                          (1 + Number(line.wastage_pct) / 100)
-                      )
-                    : dash
                   return (
                     <tr key={line.key}>
+                      {yarnFields.slice(0, 2).map(({ key, label, limit }) => (
+                        <td key={key} className="min-w-28">
+                          {draft ? (
+                            <input
+                              aria-label={label}
+                              className="yarn-sheet-control"
+                              maxLength={limit}
+                              disabled={busy}
+                              value={line[key]}
+                              onChange={(event) =>
+                                updateLine(line.key, {
+                                  [key]: event.target.value,
+                                })
+                              }
+                            />
+                          ) : (
+                            line[key] ||
+                            (key === "yarn_colour_name"
+                              ? original?.colour
+                              : null) ||
+                            dash
+                          )}
+                        </td>
+                      ))}
+                      <td className="min-w-24 text-right">
+                        {draft ? (
+                          <input
+                            aria-label="Net weight per piece"
+                            type="number"
+                            min="0"
+                            step="any"
+                            className="yarn-sheet-control text-right"
+                            disabled={busy}
+                            value={line.consumption_per_unit}
+                            onChange={(event) =>
+                              updateLine(line.key, {
+                                consumption_per_unit: event.target.value,
+                              })
+                            }
+                          />
+                        ) : (
+                          sheetNumber(Number(line.consumption_per_unit), 5)
+                        )}
+                      </td>
+                      <td className="min-w-20 text-right">
+                        {draft ? (
+                          <input
+                            aria-label="Wastage %"
+                            type="number"
+                            min="0"
+                            max="99.99"
+                            step="any"
+                            className="yarn-sheet-control text-right"
+                            disabled={busy}
+                            value={line.wastage_pct}
+                            onChange={(event) =>
+                              updateLine(line.key, {
+                                wastage_pct: event.target.value,
+                              })
+                            }
+                          />
+                        ) : (
+                          `${sheetNumber(Number(line.wastage_pct))}%`
+                        )}
+                      </td>
+                      {yarnFields.slice(2).map(({ key, label, limit }) => (
+                        <td key={key} className="min-w-28">
+                          {draft ? (
+                            <input
+                              aria-label={label}
+                              className="yarn-sheet-control"
+                              maxLength={limit}
+                              disabled={busy}
+                              value={line[key]}
+                              onChange={(event) =>
+                                updateLine(line.key, {
+                                  [key]: event.target.value,
+                                })
+                              }
+                            />
+                          ) : (
+                            line[key] ||
+                            (key === "yarn_colour_name"
+                              ? original?.colour
+                              : null) ||
+                            dash
+                          )}
+                        </td>
+                      ))}
+                      <td className="min-w-24">
+                        {draft ? (
+                          <input
+                            aria-label="Yarn count"
+                            className="yarn-sheet-control"
+                            maxLength={40}
+                            disabled={busy}
+                            value={line.yarn_count}
+                            onChange={(event) =>
+                              updateLine(line.key, {
+                                yarn_count: event.target.value,
+                              })
+                            }
+                          />
+                        ) : (
+                          line.yarn_count || dash
+                        )}
+                      </td>
                       <td className="min-w-40">
                         {draft ? (
                           <select
@@ -393,6 +465,38 @@ export function DesignerYarnSheet({
                           (original?.material ??
                           original?.material_code ??
                           dash)
+                        )}
+                      </td>
+                      <td>
+                        {draft ? (
+                          <select
+                            aria-label="Unit"
+                            className="yarn-sheet-control min-w-16"
+                            disabled={busy}
+                            value={line.uom_id}
+                            onChange={(event) =>
+                              updateLine(line.key, {
+                                uom_id: event.target.value,
+                              })
+                            }
+                          >
+                            <option value="">Unit</option>
+                            {line.uom_id &&
+                              !unitOptions.some(
+                                (item) => String(item.id) === line.uom_id
+                              ) && (
+                                <option value={line.uom_id} disabled>
+                                  {original?.uom ?? `Unit #${line.uom_id}`}
+                                </option>
+                              )}
+                            {unitOptions.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.code ?? item.name ?? item.id}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          (original?.uom ?? unit?.code ?? dash)
                         )}
                       </td>
                       {hasLegacy && (
@@ -466,140 +570,6 @@ export function DesignerYarnSheet({
                           )}
                         </td>
                       )}
-                      {yarnFields.map(({ key, label, limit }) => (
-                        <td key={key} className="min-w-28">
-                          {draft ? (
-                            <input
-                              aria-label={label}
-                              className="yarn-sheet-control"
-                              maxLength={limit}
-                              disabled={busy}
-                              value={line[key]}
-                              onChange={(event) =>
-                                updateLine(line.key, {
-                                  [key]: event.target.value,
-                                })
-                              }
-                            />
-                          ) : (
-                            line[key] ||
-                            (key === "yarn_colour_name"
-                              ? original?.colour
-                              : null) ||
-                            dash
-                          )}
-                        </td>
-                      ))}
-                      <td className="min-w-24">
-                        {draft ? (
-                          <input
-                            aria-label="Yarn count"
-                            className="yarn-sheet-control"
-                            maxLength={40}
-                            disabled={busy}
-                            value={line.yarn_count}
-                            onChange={(event) =>
-                              updateLine(line.key, {
-                                yarn_count: event.target.value,
-                              })
-                            }
-                          />
-                        ) : (
-                          line.yarn_count || dash
-                        )}
-                      </td>
-                      <td className="min-w-24 text-right">
-                        {draft ? (
-                          <input
-                            aria-label={
-                              basis === 12
-                                ? "Net weight per dozen"
-                                : "Net weight per piece"
-                            }
-                            type="number"
-                            min="0"
-                            step="any"
-                            className="yarn-sheet-control text-right"
-                            disabled={busy}
-                            value={
-                              line.consumption_per_unit === ""
-                                ? ""
-                                : Number(
-                                    (
-                                      Number(line.consumption_per_unit) * basis
-                                    ).toFixed(5)
-                                  )
-                            }
-                            onChange={(event) =>
-                              updateLine(line.key, {
-                                consumption_per_unit:
-                                  event.target.value === ""
-                                    ? ""
-                                    : String(
-                                        Number(event.target.value) / basis
-                                      ),
-                              })
-                            }
-                          />
-                        ) : (
-                          sheetNumber(Number(line.consumption_per_unit) * basis)
-                        )}
-                      </td>
-                      <td>
-                        {draft ? (
-                          <select
-                            aria-label="Unit"
-                            className="yarn-sheet-control min-w-16"
-                            disabled={busy}
-                            value={line.uom_id}
-                            onChange={(event) =>
-                              updateLine(line.key, {
-                                uom_id: event.target.value,
-                              })
-                            }
-                          >
-                            <option value="">Unit</option>
-                            {line.uom_id &&
-                              !unitOptions.some(
-                                (item) => String(item.id) === line.uom_id
-                              ) && (
-                                <option value={line.uom_id} disabled>
-                                  {original?.uom ?? `Unit #${line.uom_id}`}
-                                </option>
-                              )}
-                            {unitOptions.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.code ?? item.name ?? item.id}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          (original?.uom ?? unit?.code ?? dash)
-                        )}
-                      </td>
-                      <td className="min-w-20 text-right">
-                        {draft ? (
-                          <input
-                            aria-label="Wastage %"
-                            type="number"
-                            min="0"
-                            max="99.99"
-                            step="any"
-                            className="yarn-sheet-control text-right"
-                            disabled={busy}
-                            value={line.wastage_pct}
-                            onChange={(event) =>
-                              updateLine(line.key, {
-                                wastage_pct: event.target.value,
-                              })
-                            }
-                          />
-                        ) : (
-                          `${sheetNumber(Number(line.wastage_pct))}%`
-                        )}
-                      </td>
-                      <td className="text-right">{gross}</td>
-                      <td aria-label="Order quantity left for merchandising" />
                       {draft && (
                         <td>
                           <Button
@@ -630,11 +600,10 @@ export function DesignerYarnSheet({
                     colSpan={columnCount - 2}
                     className="text-left"
                   >
-                    Subtotal / {basis === 12 ? "dozen" : "pc"}
+                    T.T.L. / pc
                   </th>
                   <td colSpan={2} className="text-right">
-                    Net {displayTotals(totals, "net", basis)} · Gross{" "}
-                    {displayTotals(totals, "gross", basis)}
+                    {displayTotals(totals)}
                   </td>
                 </tr>
               </tbody>

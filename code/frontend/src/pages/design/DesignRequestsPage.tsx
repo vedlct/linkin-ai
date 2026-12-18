@@ -7,8 +7,10 @@ import {
   RotateCcw,
   Table2,
   Undo2,
+  X,
 } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { Dialog } from "radix-ui"
+import { useMemo, useRef, useState } from "react"
 import { useForm } from "react-hook-form"
 import { toast } from "sonner"
 
@@ -91,6 +93,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
   const [filter, setFilter] = useState(queue === "design" ? "With Design" : "Everything")
   const [search, setSearch] = useState("")
   const [openId, setOpenId] = useState<number | null>(null)
+  const sheetTrigger = useRef<HTMLElement | null>(null)
   const [selectedSheets, setSelectedSheets] = useState<number[]>([])
 
   const requests = useGetDesignRequestsQuery(queue === "all" || queue === "merchandise" ? undefined : { queue })
@@ -152,6 +155,9 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
     isDesign && (row.status === "Draft" || row.status === "Rejected")
 
   const startEditing = (row: DesignRequest) => {
+    if (openId === null && document.activeElement instanceof HTMLElement) {
+      sheetTrigger.current = document.activeElement
+    }
     setOpenId(row.id)
     setEditing(row.id)
     setView("designer")
@@ -163,6 +169,9 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
     setEditing(null)
   }
   const open = (row: DesignRequest, target: SheetView) => {
+    if (openId === null && document.activeElement instanceof HTMLElement) {
+      sheetTrigger.current = document.activeElement
+    }
     if (openId !== row.id) setEditing(null)
     setView(target)
     setOpenId(row.id)
@@ -504,6 +513,35 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
         </>
       )}
 
+      <Dialog.Root open={openId !== null} onOpenChange={(next) => {
+        if (!next && !savingLines.isLoading && !submitting.isLoading) close()
+      }}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55" />
+          <Dialog.Content
+            className="fixed top-1/2 left-1/2 z-50 flex max-h-[94dvh] w-[calc(100%-1rem)] max-w-[90rem] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl outline-none sm:w-[calc(100%-3rem)]"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault()
+              sheetTrigger.current?.focus()
+            }}
+            onInteractOutside={(event) => event.preventDefault()}
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6">
+              <div className="min-w-0">
+                <Dialog.Title className="truncate text-base font-semibold">
+                  {view === "breakdown" ? "Yarn breakdown" : "Yarn consumption"}
+                </Dialog.Title>
+                <Dialog.Description className="truncate text-xs text-muted-foreground">
+                  {activeRequest?.style_name || activeRequest?.style_no || "Consumption sheet"}
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label="Close sheet" disabled={savingLines.isLoading || submitting.isLoading}>
+                  <X />
+                </Button>
+              </Dialog.Close>
+            </div>
+            <div className="min-h-0 overflow-y-auto overscroll-contain">
       {activeRequest ? (
         <SheetPanel
           key={activeRequest.id}
@@ -527,13 +565,16 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
           colours={colours}
           sizes={sizes}
           busy={savingLines.isLoading || submitting.isLoading}
-          onClose={close}
         />
-      ) : openId !== null ? (
+      ) : (
         detail.isError ? (
           <EmptyState title="This sheet could not be opened" description={messageOf(detail.error, "The server did not answer.")} />
         ) : <LoadingState />
-      ) : null}
+      )}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       {isMerchandising && <ConsumptionHandovers door="merchandise" />}
 
@@ -679,7 +720,6 @@ function SheetPanel({
   colours,
   sizes,
   busy,
-  onClose,
 }: {
   request: DesignRequest
   view: SheetView
@@ -698,28 +738,16 @@ function SheetPanel({
   colours: ReferenceOption[]
   sizes: ReferenceOption[]
   busy: boolean
-  onClose: () => void
 }) {
-  const panel = useRef<HTMLElement>(null)
   const [openedBreakdown, setOpenedBreakdown] = useState(view === "breakdown")
   const showingBreakdown = canBreakDown && view === "breakdown"
 
-  useEffect(() => {
-    panel.current?.scrollIntoView({ block: "start" })
-  }, [])
-
   return (
-    <section ref={panel} className="scroll-mt-20 space-y-4 rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-base font-semibold">{request.style_no ?? "Consumption sheet"}</h2>
+    <section className="space-y-4 p-4 sm:p-6">
           <p className="text-xs text-muted-foreground">
             Revision {request.revision_no} · {request.state}
             {request.approved_by ? ` · Approved by ${request.approved_by}` : ""}
           </p>
-        </div>
-        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>Close</Button>
-      </div>
 
       {request.remarks && <p className="rounded-lg bg-secondary/60 px-3 py-2 text-sm">{request.remarks}</p>}
 

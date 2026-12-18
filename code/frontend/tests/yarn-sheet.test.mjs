@@ -44,3 +44,11 @@ test("counts each combo once and withholds the total for overlapping legacy scop
     null
   )
 })
+
+test("leaves the quantity blank until merchandising enters a number", () => {
+  assert.equal(sumBreakdownPieces(["combo:red"], {}), undefined)
+  assert.equal(sumBreakdownPieces(["combo:red"], { "combo:red": 0 }), 0)
+  const weights = breakdownWeights(2.48 / 12, 0.45359237, 10, undefined)
+  assert.equal(weights.net, null)
+  assert.equal(weights.gross, null)
+})
