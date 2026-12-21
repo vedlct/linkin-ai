@@ -120,6 +120,7 @@ class PurchaseOrderService
             ->whereIn('file_id', $ids)
             ->whereHas('staging')
             ->withExists(['staging as already_confirmed' => fn ($query) => $query->whereNotNull('confirmed_po_id')])
+            ->when(count($sources) > 1, fn ($query) => $query->with(['latestStaging.values', 'latestStaging.style', 'latestStaging.lines']))
             ->orderBy('file_id')
             ->lockForUpdate()
             ->get()
@@ -129,12 +130,32 @@ class PurchaseOrderService
         }
 
         $keys = [];
+        $mergeKey = null;
         foreach ($sources as $source) {
             $file = $files[$source['file_id']];
             if ($file->already_confirmed) {
                 throw new DomainRuleException('The file '.$file->file_name.' has already been confirmed as a purchase order.', 'buyer_po_source_used', 409);
             }
             $style = Str::lower(Str::squish((string) $source['style_key']));
+            if (count($sources) > 1) {
+                $reading = $file->latestStaging;
+                $dates = $reading->buyerPoDates();
+                $buyer = $reading->buyer_id ? 'id:'.$reading->buyer_id : Str::lower(Str::squish($reading->detected_buyer_text ?? ''));
+                $styles = $reading->lines
+                    ->filter(fn ($line) => $line->quantity > 0)
+                    ->map(fn ($line) => $line->raw_data['style_no'] ?? '')
+                    ->filter(fn ($number) => filled($number));
+                if ($styles->isEmpty()) {
+                    $styles->push($reading->style?->style_no ?: $reading->valueOf('style_no'));
+                }
+                $styles = $styles->map(fn ($number) => Str::lower(Str::squish((string) $number)));
+                $identity = [$buyer, $style, $dates['shipment_date'], $dates['ccd']];
+                if (! $buyer || ! $style || ! $dates['shipment_date'] || ! $dates['ccd'] || ! $styles->containsStrict($style)
+                    || ($mergeKey !== null && $mergeKey !== $identity)) {
+                    throw new DomainRuleException('Buyer POs can only be merged when buyer, style, shipment date and CCD date match.', 'buyer_po_merge_mismatch');
+                }
+                $mergeKey = $identity;
+            }
             $keys[] = hash('sha256', ($file->checksum_sha256 ?? 'file:'.$file->file_id)."\0".$style);
         }
 

@@ -466,7 +466,7 @@ class PoIngestionController extends Controller
         $definitions = PoFieldDefinition::formFor($s->buyer_id)->where('is_line_field', false);
         $read = $s->values->keyBy('field_key');
 
-        return $this->summary($s) + [
+        return $this->summary($s) + $s->buyerPoDates() + [
             'warnings' => $s->validation_errors ?? [],
             'review_remarks' => $s->review_remarks,
             'confirmed_po_number' => $s->confirmedOrder?->po_number,

@@ -57,6 +57,11 @@ class SourceFile extends BaseModel
         return $this->hasMany(PoStaging::class, 'file_id', 'file_id');
     }
 
+    public function latestStaging()
+    {
+        return $this->hasOne(PoStaging::class, 'file_id', 'file_id')->latestOfMany('staging_id');
+    }
+
     /**
      * The pages the reading service returned, as it returned them.
      *

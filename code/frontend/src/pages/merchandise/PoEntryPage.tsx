@@ -756,18 +756,21 @@ export function PoEntryPage() {
   // The row's colour: every colour and the red lettering for management, the
   // GM and the administrator; YELLOW (new insert) or BLUE (amendment) for a merchandiser.
   const everyColour = ["super_admin", "gm_boss", "management_user"].includes(user?.role ?? "")
-  const fields = useMemo(
-    () =>
-      (poForm?.fields ?? [])
-        .filter((field) => !field.is_line_field)
-        .filter((field) => everyColour || field.field_key !== "schedule_awareness")
-        .map((field) =>
-          !everyColour && field.field_key === "schedule_highlight"
-            ? { ...field, options: ["new-insert", "amendment"] }
-            : field
-        ),
-    [poForm?.fields, everyColour]
-  )
+  const fields = useMemo(() => {
+    const available = (poForm?.fields ?? [])
+      .filter((field) => !field.is_line_field)
+      .filter((field) => everyColour || field.field_key !== "schedule_awareness")
+      .map((field) =>
+        !everyColour && field.field_key === "schedule_highlight"
+          ? { ...field, options: ["new-insert", "amendment"] }
+          : field
+      )
+    const shipment = available.find((field) => field.field_key === "delivery_date")
+    if (shipment && !available.some((field) => field.field_key === "ccd")) {
+      available.push({ ...shipment, field_key: "ccd", label: "CCD Date", maps_to_column: "ccd", is_required: false })
+    }
+    return available
+  }, [poForm?.fields, everyColour])
   const byKey = useMemo(
     () => new Map(fields.map((field) => [field.field_key, field])),
     [fields]
@@ -778,12 +781,14 @@ export function PoEntryPage() {
   }, [byKey])
 
   const defaultsFor = (draft: BuyerPoDraft) => {
-    const defaults = getReadingFormValues(draft.reading, poForm?.fields ?? [], reference, {
+    const defaults = getReadingFormValues(draft.reading, fields, reference, {
       merchandiser,
       labels: buyerLabels,
     })
     defaults.order_qty = draft.quantity === null ? "" : String(draft.quantity)
-    if (draft.composition && "composition" in defaults) defaults.composition = draft.composition
+    if (draft.shipmentDate) defaults.schedule_month = `${draft.shipmentDate.slice(0, 7)}-01`
+    if ("composition" in defaults && (draft.composition || draft.sources.length > 1)) defaults.composition = draft.composition
+    if ("schedule_yarn_composition" in defaults && draft.sources.length > 1) defaults.schedule_yarn_composition = draft.composition
     if (draft.needsNewNumber) {
       const sourceNote = draft.poNumbers.length > 0 ? `BUYER PO: ${draft.poNumbers.join(", ")}` : ""
       const existingNote = draft.reading.fields.find((field) => field.field_key === "remarks")?.value?.trim()
@@ -793,8 +798,11 @@ export function PoEntryPage() {
     }
     if (draft.sources.length > 1) {
       const documents = draft.sources.map(({ document }) => document)
-      if (new Set(documents.map((document) => document.delivery_date).filter(Boolean)).size > 1) {
-        defaults.delivery_date = ""
+      const inspections = new Set(documents.flatMap((document) =>
+        document.fields.filter((field) => field.field_key === "inspection_date" && field.value).map((field) => field.value)
+      ))
+      if (inspections.size > 1) {
+        defaults.inspection_date = ""
       }
       const currencies = new Set(documents.map((document) => document.currency_code).filter(Boolean))
       if (currencies.size > 1) defaults.currency = ""
@@ -852,22 +860,22 @@ export function PoEntryPage() {
     (!readingId || !loadingReading)
   useEffect(() => {
     if (editing && order && poForm && reference) {
-      reset(getOrderFormValues(order, reference, poForm.fields))
+      reset(getOrderFormValues(order, reference, fields))
     }
-  }, [editing, order, poForm, reference, reset])
+  }, [editing, order, poForm, reference, fields, reset])
 
   // Or the reading's values, once the reading, the form and the lists are in.
   useEffect(() => {
     if (!editing && reading && poForm && reference) {
       reset(
-        getReadingFormValues(reading, poForm.fields, reference, {
+        getReadingFormValues(reading, fields, reference, {
           style: readingStyle,
           merchandiser,
           labels: buyerLabels,
         })
       )
     }
-  }, [editing, reading, poForm, reference, readingStyle, merchandiser, buyerLabels, reset])
+  }, [editing, reading, poForm, reference, fields, readingStyle, merchandiser, buyerLabels, reset])
 
   const qty = Number(values.order_qty || 0)
   const minutes = Number(values.costing_minutes || 0)
@@ -1121,8 +1129,8 @@ export function PoEntryPage() {
                 className="shrink-0 rounded-xl border border-transparent px-3 py-2 text-left text-sm text-muted-foreground transition hover:bg-background hover:text-foreground data-[state=active]:border-primary/30 data-[state=active]:bg-background data-[state=active]:text-foreground"
               >
                 <span className="block font-semibold">{draft.style || "Style not read"}</span>
-                <span className="block max-w-52 truncate text-xs" title={[draft.inspectionDate, draft.composition].filter(Boolean).join(" · ")}>
-                  {[draft.inspectionDate, draft.composition].filter(Boolean).join(" · ") || "Check the source fields"}
+                <span className="block whitespace-nowrap text-xs">
+                  Ship {draft.shipmentDate || "—"} · CCD {draft.ccdDate || "—"}
                 </span>
                 <span className="block max-w-52 truncate text-xs">
                   {draft.sources.length > 1 ? `${draft.sources.length} POs · ${draft.sources[0].document.buyer ?? ""}` : draft.poNumbers[0] || draft.sources[0].document.file_name}

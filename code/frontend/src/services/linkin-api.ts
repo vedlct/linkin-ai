@@ -449,6 +449,8 @@ export type PoDocumentSummary = {
 }
 
 export type PoDocument = PoDocumentSummary & {
+  shipment_date?: string | null
+  ccd?: string | null
   warnings: string[]
   review_remarks: string | null
   confirmed_po_number: string | null

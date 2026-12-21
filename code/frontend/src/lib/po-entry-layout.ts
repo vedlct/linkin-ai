@@ -62,7 +62,9 @@ export const ENTRY_SECTIONS: EntrySection[] = [
     fields: [
       { key: "style_no", sl: 1, head: "STY/ART/ORD#", full: "Style / article / order number" },
       { key: "order_date", full: "Order date" },
-      { key: "schedule_month", full: "PO Shipment Date" },
+      { key: "delivery_date", full: "PO Shipment Date", fromBuyerPo: true },
+      { key: "ccd", full: "CCD Date", fromBuyerPo: true },
+      { key: "schedule_month", full: "Master schedule month" },
     ],
   },
   {

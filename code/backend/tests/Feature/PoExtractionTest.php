@@ -19,6 +19,16 @@ use Tests\TestCase;
  */
 class PoExtractionTest extends TestCase
 {
+    public function test_shipment_and_cargo_closing_dates_are_read_separately(): void
+    {
+        $read = (new PoExtractor)->read([[
+            'full_page_text' => "PO Shipment Date: 2027-02-15\nCargo Closing Date (CCD): 2027-02-10",
+        ]]);
+
+        $this->assertSame('2027-02-15', $this->value($read, 'shipment_date'));
+        $this->assertSame('2027-02-10', $this->value($read, 'ccd'));
+    }
+
     /**
      * @return array<int, array<string, mixed>>
      */

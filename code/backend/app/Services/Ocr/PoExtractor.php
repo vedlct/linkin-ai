@@ -42,6 +42,11 @@ class PoExtractor
         'composition' => ['yarn composition', 'yarn composition in %'],
     ];
 
+    private const PO_DATE_LABELS = [
+        'shipment_date' => ['po shipment date', 'po shipping date', 'shipment date', 'date of shipment', 'ship date', 'shipping date', 'ex-factory date', 'ex factory date'],
+        'ccd' => ['ccd', 'ccd date', 'cargo closing date', 'cargo closing date (ccd)', 'cargo cut off date', 'cargo cut-off date', 'cargo cutoff date'],
+    ];
+
     /** A label matched word for word. */
     private const EXACT = 100.0;
 
@@ -133,6 +138,13 @@ class PoExtractor
                 $this->patterns[$field->field_key] = $field->pattern;
             }
         }
+        foreach (self::PO_DATE_LABELS as $key => $labels) {
+            $this->types[$key] = 'date';
+            $this->headerSynonyms[$key] = array_unique([...$labels, ...($this->headerSynonyms[$key] ?? [])]);
+        }
+        // An explicit shipment date or CCD wins over the old generic
+        // delivery-date aliases when a document contains both dates.
+        $this->headerSynonyms = array_replace(self::PO_DATE_LABELS, $this->headerSynonyms);
     }
 
     /**
@@ -423,7 +435,7 @@ class PoExtractor
             $contact = max(0, $contact - 1);
 
             // Several pairs can share a line: "Incoterms: FCA DAC  Mode of Transp: AIR"
-            if (preg_match_all('/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 .\/#°-]{1,38}):\s*([^:]{1,80}?)(?=\s{2,}[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 .\/#°-]{1,38}:|$)/u', $line, $matches, PREG_SET_ORDER)) {
+            if (preg_match_all('/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 .\/#°()-]{1,38}):\s*([^:]{1,80}?)(?=\s{2,}[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9 .\/#°()-]{1,38}:|$)/u', $line, $matches, PREG_SET_ORDER)) {
                 foreach ($matches as $match) {
                     if ($contact > 0 && $this->flatten($match[1]) === 'name') {
                         $this->pair($found, 'contact', $match[2], $page);

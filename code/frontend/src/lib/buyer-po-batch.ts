@@ -13,7 +13,8 @@ type BuyerPoSource = {
 export type BuyerPoDraft = {
   id: string
   style: string
-  inspectionDate: string
+  shipmentDate: string
+  ccdDate: string
   composition: string
   quantity: number | null
   sources: BuyerPoSource[]
@@ -37,6 +38,24 @@ function compositionKey(value: string) {
 const field = (document: PoDocument, key: string) =>
   document.fields.find((entry) => entry.field_key === key)?.value?.trim() ?? ""
 
+function calendarDate(value?: string | null) {
+  const date = value?.trim().match(/^\d{4}-\d{2}-\d{2}(?=$|T|\s)/)?.[0] ?? ""
+  return date && !Number.isNaN(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date ? date : ""
+}
+
+export function buyerPoDates(document: PoDocument) {
+  const delivery = document.fields.find((entry) => entry.field_key === "delivery_date")
+  const deliveryDate = calendarDate(delivery?.value) || calendarDate(document.delivery_date)
+  // Older readings may have stored an explicitly labelled CCD in delivery_date.
+  const deliveryWasCcd = /\bccd\b|cargo[\s-]+(?:closing|cut[\s-]*off)/i.test(delivery?.source_label ?? "")
+  return {
+    shipmentDate: calendarDate(document.shipment_date) || calendarDate(field(document, "shipment_date")) ||
+      (deliveryWasCcd ? "" : deliveryDate),
+    ccdDate: calendarDate(document.ccd) || calendarDate(field(document, "ccd")) ||
+      (deliveryWasCcd ? deliveryDate : ""),
+  }
+}
+
 function buyerKey(document: PoDocument) {
   return document.buyer_id ? `id:${document.buyer_id}` : clean(document.buyer || document.detected_buyer_text || "")
 }
@@ -51,8 +70,7 @@ export function groupBuyerPoReadings(documents: PoDocument[], savedSources: Read
     if (numberedStyles.size === 0) numberedStyles.set(clean(headerStyle), headerStyle)
     else if (numberedStyles.size > 1 && hasUnassignedLines) numberedStyles.set("", "")
     const split = numberedStyles.size > 1
-    const inspectionDate = field(document, "inspection_date").slice(0, 10)
-    const composition = field(document, "schedule_yarn_composition") || field(document, "composition")
+    const { shipmentDate, ccdDate } = buyerPoDates(document)
 
     for (const [styleKey, style] of numberedStyles) {
       const sourceId = JSON.stringify([document.file_id, styleKey])
@@ -64,10 +82,10 @@ export function groupBuyerPoReadings(documents: PoDocument[], savedSources: Read
       const stated = Number(String(document.order_qty ?? field(document, "order_qty")).replace(/,/g, ""))
       const quantity = !split && Number.isFinite(stated) && stated > 0 ? stated : lineQuantity > 0 ? lineQuantity : null
       const buyer = buyerKey(document)
-      const id = !split && buyer && styleKey && /^\d{4}-\d{2}-\d{2}$/.test(inspectionDate) && composition
-        ? JSON.stringify([styleKey, inspectionDate, compositionKey(composition), buyer])
+      const id = buyer && styleKey && shipmentDate && ccdDate
+        ? JSON.stringify([buyer, styleKey, shipmentDate, ccdDate])
         : sourceId
-      const group = groups.get(id) ?? { id, style, inspectionDate, composition, sources: [] }
+      const group = groups.get(id) ?? { id, style, shipmentDate, ccdDate, composition: "", sources: [] }
       group.sources.push({ id: sourceId, styleKey, document, lines, quantity, split })
       groups.set(id, group)
     }
@@ -76,11 +94,16 @@ export function groupBuyerPoReadings(documents: PoDocument[], savedSources: Read
   return Array.from(groups.values(), (group) => {
     const first = group.sources[0]
     const lines = group.sources.flatMap((source) => source.lines)
+    const compositions = new Map(group.sources.flatMap(({ document }) => {
+      const composition = field(document, "schedule_yarn_composition") || field(document, "composition")
+      return composition ? [[compositionKey(composition), composition] as const] : []
+    }))
     const quantity = group.sources.every((source) => source.quantity !== null)
       ? group.sources.reduce((sum, source) => sum + (source.quantity ?? 0), 0)
       : null
     return {
       ...group,
+      composition: compositions.size === 1 ? [...compositions.values()][0] : "",
       quantity,
       poNumbers: [...new Set(group.sources.flatMap(({ document }) => {
         const number = document.po_number?.trim() || field(document, "po_number")
@@ -92,6 +115,8 @@ export function groupBuyerPoReadings(documents: PoDocument[], savedSources: Read
         style_no: group.style,
         style_id: clean(first.document.style_no ?? "") === clean(group.style) ? first.document.style_id : null,
         order_qty: quantity,
+        shipment_date: group.shipmentDate || null,
+        ccd: group.ccdDate || null,
         lines,
         line_count: lines.length,
         line_qty_total: lines.reduce((sum, line) => sum + (line.quantity ?? 0), 0),

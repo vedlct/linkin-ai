@@ -102,4 +102,16 @@ class PoStaging extends BaseModel
 
         return $row?->value();
     }
+
+    public function buyerPoDates(): array
+    {
+        $delivery = $this->values->firstWhere('field_key', 'delivery_date');
+        $oldCcdReading = preg_match('/\bccd\b|cargo[\s-]+(?:closing|cut[\s-]*off)/i', $delivery?->source_label ?? '') === 1;
+        $deliveryDate = $delivery?->value() ?: $this->delivery_date?->toDateString();
+
+        return [
+            'shipment_date' => $this->valueOf('shipment_date') ?: ($oldCcdReading ? null : $deliveryDate),
+            'ccd' => $this->valueOf('ccd') ?: ($oldCcdReading ? $deliveryDate : null),
+        ];
+    }
 }

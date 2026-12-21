@@ -46,6 +46,32 @@ class PoIngestionTest extends TestCase
 
     // ---------------------------------------------------------------- the form
 
+    public function test_batch_order_requires_matching_shipment_and_ccd_dates(): void
+    {
+        $first = $this->stage('bestseller-jackjones');
+        $second = $this->stage('bestseller-jackjones');
+        foreach ([$first, $second] as $reading) {
+            $reading->values()->updateOrCreate(['field_key' => 'shipment_date'], ['extracted_value' => '2027-02-15']);
+            $reading->values()->updateOrCreate(['field_key' => 'ccd'], ['extracted_value' => '2027-02-10']);
+        }
+        $second->values()->where('field_key', 'ccd')->update(['extracted_value' => '2027-02-11']);
+        $style = $first->lines->first(fn ($line) => $line->quantity > 0 && filled($line->raw_data['style_no'] ?? null))?->raw_data['style_no']
+            ?? $first->style->style_no;
+        $payload = [
+            'buyer_id' => $this->buyerId, 'style_id' => $this->styleId,
+            'order_type' => 'BULK', 'order_qty' => 100, 'delivery_date' => '2027-02-15', 'ccd' => '2027-02-10',
+            'buyer_po_sources' => [
+                ['file_id' => $first->file_id, 'style_key' => $style],
+                ['file_id' => $second->file_id, 'style_key' => $style],
+            ],
+        ];
+        $this->postJson('/api/v1/orders', $payload, $this->as($this->token))->assertStatus(422);
+        $second->values()->where('field_key', 'ccd')->update(['extracted_value' => '2027-02-10']);
+        $id = $this->postJson('/api/v1/orders', $payload, $this->as($this->token))->assertCreated()
+            ->assertJsonPath('data.delivery_date', '2027-02-15')->assertJsonPath('data.ccd', '2027-02-10')->json('data.po_id');
+        $this->assertSame(2, DB::table('po_buyer_document_sources')->where('po_id', $id)->count());
+    }
+
     public function test_the_form_is_data_and_comes_back_in_sections(): void
     {
         $response = $this->getJson('/api/v1/po-documents/form', $this->as($this->token))->assertOk();

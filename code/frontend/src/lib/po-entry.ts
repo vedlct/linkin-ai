@@ -3,6 +3,7 @@ import type { CreateOrderRequest } from "@/lib/adapters/purchase-order"
 import { buyerLabel } from "@/lib/byr-name"
 import type { PoDocument, PoFormField, ReferenceData, ReferenceOption } from "@/services/linkin-api"
 import type { PurchaseOrder } from "@/types/modules"
+import { buyerPoDates } from "./buyer-po-batch"
 
 /**
  * Filling in a purchase order: the starting values, and the answers as the API
@@ -247,7 +248,9 @@ export function getReadingFormValues(
 
   values.gauge = get("gauge").replace(/\s*GG$/i, "")
   values.order_date = (doc.order_date ?? get("order_date")).slice(0, 10)
-  values.delivery_date = (doc.delivery_date ?? get("delivery_date")).slice(0, 10)
+  const { shipmentDate, ccdDate } = buyerPoDates(doc)
+  values.delivery_date = shipmentDate
+  values.ccd = ccdDate
   values.inspection_date = get("inspection_date") || values.delivery_date
   if (values.inspection_date) values.schedule_month = `${values.inspection_date.slice(0, 7)}-01`
   if ("currency" in values && !values.currency && doc.currency_code) values.currency = doc.currency_code
