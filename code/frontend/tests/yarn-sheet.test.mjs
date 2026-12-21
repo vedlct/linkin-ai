@@ -3,6 +3,8 @@ import { test } from "node:test"
 
 import {
   breakdownWeights,
+  designerSheetWeight,
+  consumptionFromDesignerWeight,
   sumBreakdownPieces,
 } from "../src/pages/design/yarn-sheet-math.ts"
 
@@ -51,4 +53,15 @@ test("leaves the quantity blank until merchandising enters a number", () => {
   const weights = breakdownWeights(2.48 / 12, 0.45359237, 10, undefined)
   assert.equal(weights.net, null)
   assert.equal(weights.gross, null)
+})
+
+test("the photographed weight entry is lbs per dozen and saves consumption per piece", () => {
+  const savedKilogramsPerPiece = consumptionFromDesignerWeight(4.06, 1)
+  assert.ok(Math.abs(savedKilogramsPerPiece - 0.15346541851666667) < 1e-12)
+  assert.equal(
+    designerSheetWeight(savedKilogramsPerPiece, 1).toFixed(2),
+    "4.06"
+  )
+  assert.equal(designerSheetWeight(0.11 / 12, 0.45359237).toFixed(2), "0.11")
+  assert.equal(designerSheetWeight(4.06, null), 4.06)
 })

@@ -1,5 +1,49 @@
 export const KILOGRAMS_PER_POUND = 0.45359237
 
+type QuantityLine = { id: number; quantity_key: string }
+
+export function lineQuantity(
+  line: QuantityLine,
+  quantities: Record<string, number>
+): number | undefined {
+  return quantities[`line:${line.id}`] ?? quantities[line.quantity_key]
+}
+
+export function breakdownPieceTotal(
+  lines: QuantityLine[],
+  quantities: Record<string, number>
+) {
+  const byGroup: Record<string, number> = {}
+  for (const line of lines) {
+    const pieces = lineQuantity(line, quantities)
+    if (pieces !== undefined) {
+      byGroup[line.quantity_key] = Math.max(
+        byGroup[line.quantity_key] ?? 0,
+        pieces
+      )
+    }
+  }
+  return sumBreakdownPieces(Object.keys(byGroup), byGroup)
+}
+
+export function designerSheetWeight(
+  perPiece: number,
+  kilogramsPerUnit: number | null
+) {
+  return kilogramsPerUnit === null
+    ? perPiece
+    : (perPiece * kilogramsPerUnit * 12) / KILOGRAMS_PER_POUND
+}
+
+export function consumptionFromDesignerWeight(
+  weight: number,
+  kilogramsPerUnit: number | null
+) {
+  return kilogramsPerUnit === null
+    ? weight
+    : (weight * KILOGRAMS_PER_POUND) / (kilogramsPerUnit * 12)
+}
+
 export function breakdownWeights(
   perPiece: number,
   kilogramsPerUnit: number | null,
@@ -27,7 +71,12 @@ export function sumBreakdownPieces(
   keys: string[],
   quantities: Record<string, number>
 ) {
-  const populated = [...new Set(keys)].filter((key) => quantities[key] > 0)
+  const entered = [...new Set(keys)].filter((key) =>
+    Object.hasOwn(quantities, key)
+  )
+  if (!entered.length) return undefined
+
+  const populated = entered.filter((key) => quantities[key] > 0)
   const legacy = populated.filter((key) => key.startsWith("legacy:"))
 
   if (legacy.length && legacy.length !== populated.length) return null

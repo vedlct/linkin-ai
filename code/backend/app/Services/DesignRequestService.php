@@ -79,19 +79,22 @@ class DesignRequestService
             );
         }
 
-        $request = new DesignConsumptionRequest;
-        $request->fill([
-            'po_id' => $poId,
-            'style_id' => $order->style_id,
-            'company_id' => $order->company_id,
-            'revision_no' => 1,
-            'is_current' => true,
-            'status' => 'Draft',
-            'requested_by' => ActingContext::userId(),
-            'requested_at' => now(),
-            'remarks' => $remarks,
-        ]);
-        $request->save();
+        $request = DB::transaction(function () use ($order, $poId, $remarks) {
+            $request = DesignConsumptionRequest::query()->create([
+                'po_id' => $poId,
+                'style_id' => $order->style_id,
+                'company_id' => $order->company_id,
+                'revision_no' => 1,
+                'is_current' => true,
+                'status' => 'Draft',
+                'requested_by' => ActingContext::userId(),
+                'requested_at' => now(),
+                'remarks' => $remarks,
+            ]);
+            ConsumptionAudit::sheet($request, 'requested', 'create', null, $request->getAttributes());
+
+            return $request;
+        }, 3);
 
         // Asked for while the order has not been handed to Design yet: hand it
         // over, which tells Design. Otherwise tell Design here.
@@ -198,6 +201,7 @@ class DesignRequestService
             'remarks' => $remarks,
         ]);
         $request->save();
+        ConsumptionAudit::sheet($request, 'requested', 'create', null, $request->getAttributes());
 
         Notify::role('design_user', 'Consumption sheet needed',
             'Style '.$style->style_no.' needs its consumption sheet: what one garment takes, and the yarn count.',
@@ -349,11 +353,11 @@ class DesignRequestService
             ->join('materials as m', 'm.material_id', '=', 'i.material_id')
             ->join('units_of_measure as u', 'u.uom_id', '=', 'i.uom_id')
             ->where('i.request_id', $request->getKey())
-            ->get(['i.colour_id', 'i.size_id', 'i.combo_name', 'i.consumption_per_unit', 'i.wastage_pct', 'i.gross_per_unit', 'm.material_category', 'u.uom_code', 'u.uom_family', 'u.factor_to_base']);
+            ->get(['i.item_id', 'i.colour_id', 'i.size_id', 'i.combo_name', 'i.consumption_per_unit', 'i.wastage_pct', 'i.gross_per_unit', 'm.material_category', 'u.uom_code', 'u.uom_family', 'u.factor_to_base']);
 
         $hasCombos = $lines->contains(fn ($line) => $line->combo_name !== null);
         $quantities = $hasCombos ? YarnConsumptionSheet::quantitiesFor((int) $request->getKey(), $order->po_number) : null;
-        if ($hasCombos && ! YarnConsumptionSheet::hasCompleteComboQuantities($lines, $quantities)) {
+        if ($hasCombos && ! YarnConsumptionSheet::hasCompleteQuantities($lines, $quantities)) {
             return;
         }
         $pieces = $hasCombos ? collect() : DB::table('po_items')->where('po_id', $order->po_id)
@@ -364,8 +368,7 @@ class DesignRequestService
 
         foreach ($lines as $line) {
             if ($hasCombos) {
-                $key = YarnConsumptionSheet::quantityKey($line->combo_name, $line->colour_id, $line->size_id);
-                $qty = $quantities[$key] ?? 0;
+                $qty = YarnConsumptionSheet::lineQuantity($line, $quantities);
             } else {
                 $qty = $pieces->isEmpty()
                     ? (float) $order->order_qty
@@ -418,9 +421,17 @@ class DesignRequestService
             }
 
             $order = $poNumber === '' ? null : $this->ordersOf($request, $poNumber)->first();
-            $breakdown = YarnConsumptionSheet::saveBreakdown(
-                $request, $order?->po_number ?? $poNumber, $calculationDate, $quantities, $suppliers,
-            );
+            $number = $order?->po_number ?? $poNumber;
+            $previous = YarnConsumptionSheet::breakdowns((int) $request->getKey(), $number)->first();
+            $breakdown = YarnConsumptionSheet::saveBreakdown($request, $number, $calculationDate, $quantities, $suppliers);
+            $auditValues = fn (array $value) => [
+                'po_number' => $value['po_number'],
+                'calculation_date' => $value['calculation_date'],
+                'quantities' => (array) $value['quantities'],
+                'suppliers' => (array) $value['suppliers'],
+            ];
+            ConsumptionAudit::sheet($request, 'breakdown_saved', $previous === null ? 'create' : 'update',
+                $previous === null ? null : $auditValues($previous), $auditValues($breakdown));
             if ($order !== null) {
                 $this->totalOne($request, (int) $order->getKey());
             }
@@ -478,9 +489,11 @@ class DesignRequestService
             if ($request->status === 'Submitted') {
                 throw new DomainRuleException('Merchandising must send this sheet back before Design can edit it.', 'already_submitted');
             }
+            $lines = $this->resolveSheetLineReferences($lines);
             $this->assertValidLines($lines);
 
-            $previousItems = $request->items()->get();
+            $previousItems = $request->items()->orderBy('item_id')->get();
+            $before = ConsumptionAudit::recipe($request, $previousItems);
             $request->items()->delete();
 
             foreach ($lines as $line) {
@@ -514,6 +527,8 @@ class DesignRequestService
             if ($request->isDirty()) {
                 $request->save();
             }
+            ConsumptionAudit::sheet($request, 'design_saved', 'update', $before,
+                ConsumptionAudit::recipe($request, $request->items()->orderBy('item_id')->get()));
 
             return $request->refresh();
         }, 3);
@@ -543,12 +558,14 @@ class DesignRequestService
                 throw new DomainRuleException('There is nothing on this sheet to approve.', 'lines_required');
             }
 
+            $before = $request->getAttributes();
             $request->forceFill([
                 'status' => 'Submitted',
                 'prepared_by' => ActingContext::userId(),
                 'submitted_at' => now(),
                 'rejection_reason' => null,
             ])->save();
+            ConsumptionAudit::sheet($request, 'design_submitted', 'status_change', $before, $request->getAttributes());
             $this->totalTheOrder($request);
 
             return $request;
@@ -601,12 +618,14 @@ class DesignRequestService
                 );
             }
 
+            $before = $request->getAttributes();
             $request->forceFill([
                 'status' => 'Approved',
                 'approved_by' => ActingContext::userId(),
                 'approved_at' => now(),
                 'rejection_reason' => null,
             ])->save();
+            ConsumptionAudit::sheet($request, 'approved', 'status_change', $before, $request->getAttributes());
             $this->totalTheOrder($request);
 
             return $request;
@@ -651,10 +670,12 @@ class DesignRequestService
                 );
             }
 
+            $before = $request->getAttributes();
             $request->forceFill([
                 'status' => 'Rejected',
                 'rejection_reason' => $reason,
             ])->save();
+            ConsumptionAudit::sheet($request, 'returned_to_design', 'status_change', $before, $request->getAttributes());
 
             return $request;
         }, 3);
@@ -694,7 +715,9 @@ class DesignRequestService
 
             // The approved revision stops being current but stays exactly as it
             // was: it is what somebody bought against.
+            $before = $request->getAttributes();
             $request->forceFill(['is_current' => false])->save();
+            ConsumptionAudit::sheet($request, 'revision_superseded', 'status_change', $before, $request->getAttributes());
 
             $revision = new DesignConsumptionRequest;
             $revision->fill([
@@ -729,9 +752,47 @@ class DesignRequestService
                 ]);
             }
             YarnConsumptionSheet::reconcileBreakdowns($revision, $previousItems, (int) $request->getKey());
+            ConsumptionAudit::sheet($revision, 'revision_requested', 'create', null,
+                ['previous_request_id' => $request->getKey()] + $revision->getAttributes());
 
             return $revision->refresh();
         }, 3);
+    }
+
+    private function resolveSheetLineReferences(array $lines): array
+    {
+        $poundsId = null;
+        $sheetMaterialId = null;
+
+        foreach ($lines as &$line) {
+            if (isset($line['material_id'], $line['uom_id'])) {
+                continue;
+            }
+            if ($this->trimmed($line['combo_name'] ?? null) === null) {
+                throw new DomainRuleException('Choose a material and unit for existing colour or size lines.', 'line_references_required');
+            }
+
+            $poundsId ??= UnitOfMeasure::query()->where('uom_code', 'LBS')->where('uom_family', 'weight')->value('uom_id');
+            if ($poundsId === null) {
+                throw new DomainRuleException('The pounds unit is missing from the weight units.', 'invalid_uom');
+            }
+
+            // The sheet holds the actual yarn specification. The shared,
+            // inactive record supplies the existing material FK and category.
+            $line['material_id'] ??= $sheetMaterialId ??= Material::query()->firstOrCreate(
+                ['material_code' => 'YRN-CONSUMPTION-SHEET'],
+                [
+                    'material_name' => 'Consumption sheet yarn',
+                    'material_category' => 'Yarn',
+                    'uom_id' => $poundsId,
+                    'is_active' => false,
+                ],
+            )->getKey();
+            $line['uom_id'] ??= $poundsId;
+        }
+        unset($line);
+
+        return $lines;
     }
 
     private function assertValidLines(array $lines): void

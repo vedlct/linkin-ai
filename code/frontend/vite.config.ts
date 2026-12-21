@@ -12,6 +12,11 @@ export default defineConfig(({ command }) => ({
   // This must match where nginx serves the build. Change both together.
   base: command === "build" ? "/best-wool/" : "/",
   plugins: [react(), tailwindcss()],
+  optimizeDeps: {
+    // Bundle the lazy export libraries at startup so the first export uses
+    // the same dependency version as the open page.
+    include: ["jspdf", "jszip", "exceljs"],
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

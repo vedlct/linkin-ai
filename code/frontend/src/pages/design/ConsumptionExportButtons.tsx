@@ -12,6 +12,38 @@ import {
   type ConsumptionExport,
 } from "./consumption-export"
 
+export function ConsumptionPdfButton({
+  label,
+  build,
+}: {
+  label: string
+  build: () => ConsumptionExport[]
+}) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={busy}
+      onClick={async () => {
+        setBusy(true)
+        try {
+          const sheets = build()
+          const bytes = await consumptionPdf(sheets)
+          downloadConsumption(bytes, `${sheets[0].name}.pdf`, "application/pdf")
+        } catch (error) {
+          toast.error(messageOf(error, "The PDF could not be generated."))
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      {busy ? "Generating PDF…" : label}
+    </Button>
+  )
+}
+
 export function ConsumptionExportButtons({ ids }: { ids: number[] }) {
   const [busy, setBusy] = useState(false)
   const run = async (zip: boolean) => {

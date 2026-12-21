@@ -1,5 +1,13 @@
 import type { DesignRequest, DesignYarnBreakdown } from "@/services/linkin-api"
-import { breakdownWeights, sumBreakdownPieces } from "./yarn-sheet-math.ts"
+import type {
+  SheetHandover,
+  YarnInventoryReport,
+} from "./consumption-handover-api"
+import {
+  breakdownPieceTotal,
+  breakdownWeights,
+  lineQuantity,
+} from "./yarn-sheet-math.ts"
 
 export type ConsumptionExport = {
   name: string
@@ -17,21 +25,136 @@ export const safeSheetFilename = (value: string) =>
     .replace(/^\.+/, "")
     .slice(0, 100) || "consumption"
 
+export function requestExport(request: DesignRequest): ConsumptionExport {
+  return {
+    name: safeSheetFilename(
+      `consumption-request-${request.id}-rev${request.revision_no}`
+    ),
+    title: "CONSUMPTION SHEET REQUEST",
+    meta: [
+      `Buyer: ${request.buyer ?? ""} | Style: ${request.style_no ?? ""} ${request.style_name ?? ""}`,
+      `PO: ${request.po_number ?? "Style request"} | Revision: ${request.revision_no}`,
+      `Requested by: ${request.requested_by ?? ""} | Date: ${request.requested_at ?? ""}`,
+    ].map(plain),
+    headers: ["Request notes"],
+    rows: [[request.remarks ?? ""]],
+  }
+}
+
+export function sentBreakdownExport(
+  handover: SheetHandover
+): ConsumptionExport {
+  const { snapshot } = handover
+  return {
+    name: safeSheetFilename(
+      `yarn-breakdown-sent-${handover.po_number}-${handover.id}`
+    ),
+    title: "YARN BREAKDOWN SENT TO YARN",
+    meta: [
+      `PO: ${handover.po_number} | Buyer: ${snapshot.buyer ?? ""} | Style: ${snapshot.style ?? ""}`,
+      `Order qty: ${snapshot.pieces} pcs | Revision: ${snapshot.revision} | Sent: ${handover.sent_at}`,
+      `Yarn: ${snapshot.sheet_details?.yarn_type ?? ""}`,
+    ].map(plain),
+    headers: [
+      "Combo",
+      "Color name",
+      "Composition",
+      "Supplier",
+      "QTY (PCS)",
+      "WT / DZ (LBS)",
+      "TTL WT (LBS)",
+      "Wastage",
+      "TTL QTY (LBS)",
+    ],
+    rows: snapshot.lines.map((line) => [
+      line.combo ?? "",
+      line.colour || line.name || "",
+      line.composition ?? "",
+      line.supplier ?? "",
+      String(line.pieces),
+      number(line.dozen_lbs),
+      number(line.net_lbs),
+      `${line.wastage_pct}%`,
+      number(line.gross_lbs),
+    ]),
+  }
+}
+
+export function inventoryReportExports(
+  handover: SheetHandover,
+  report: YarnInventoryReport
+): ConsumptionExport[] {
+  const source = new Map(
+    handover.snapshot.lines.map((line) => [line.source_item_id, line])
+  )
+  const chunks = Array.from(
+    { length: Math.ceil(report.columns.length / 3) },
+    (_, index) => report.columns.slice(index * 3, index * 3 + 3)
+  )
+  const quantity = (value: number, unit: string) =>
+    `${Number(value.toFixed(5))} ${unit}`
+  return chunks.map((columns, index) => ({
+    name: safeSheetFilename(
+      `yarn-inventory-${handover.po_number}-${handover.id}-${index + 1}`
+    ),
+    title: handover.shared_at
+      ? "YARN INVENTORY REPORT"
+      : "YARN INVENTORY REPORT - DRAFT",
+    meta: [
+      `PO: ${handover.po_number} | Buyer: ${handover.snapshot.buyer ?? ""} | Style: ${handover.snapshot.style ?? ""}`,
+      `Order qty: ${handover.snapshot.pieces} pcs | Composition: ${handover.snapshot.sheet_details?.yarn_type ?? ""}`,
+      `Shared: ${handover.shared_at ?? ""} | Movement columns ${index + 1} of ${chunks.length}`,
+    ].map(plain),
+    headers: [
+      "Color",
+      "Supplier",
+      "Req/Qty",
+      ...columns.map((column) =>
+        [column.date, column.kind, column.reference].filter(Boolean).join(" ")
+      ),
+      "Total",
+      "Balance",
+      "Remarks",
+    ],
+    rows: report.rows.flatMap((entry) => {
+      const line = source.get(entry.source_item_id)
+      if (!line) return []
+      const total = entry.quantities.reduce<number>(
+        (sum, value) => sum + (value ?? 0),
+        0
+      )
+      return [
+        [
+          line.colour || line.name,
+          entry.supplier ?? "",
+          quantity(line.required_qty, line.unit),
+          ...entry.quantities
+            .slice(index * 3, index * 3 + 3)
+            .map((value) => (value == null ? "" : String(value))),
+          quantity(total, line.unit),
+          quantity(total - line.required_qty, line.unit),
+          entry.remarks ?? "",
+        ],
+      ]
+    }),
+  }))
+}
+
 /** Export the saved quantities only. An unreturned or unsaved quantity stays blank. */
 export function consumptionExport(
   request: DesignRequest,
   breakdown?: DesignYarnBreakdown
 ): ConsumptionExport {
-  const keys = [...new Set(request.lines.map((line) => line.quantity_key))]
   const quantities = breakdown?.quantities ?? {}
-  const pieces = sumBreakdownPieces(keys, quantities)
+  const pieces = breakdownPieceTotal(request.lines, quantities)
   const metadata = request.sheet_details
   const detailRows = request.lines.map((line) => {
+    const quantity = lineQuantity(line, quantities)
     const weight = breakdownWeights(
       line.consumption_per_unit,
       line.weight_to_kg,
       line.wastage_pct,
-      quantities[line.quantity_key]
+      quantity
     )
     const colour = [line.yarn_colour_name || line.colour, line.yarn_colour_code]
       .filter(Boolean)
@@ -47,9 +170,7 @@ export function consumptionExport(
       colour,
       composition,
       breakdown?.suppliers[line.id] ?? "",
-      Object.hasOwn(quantities, line.quantity_key)
-        ? String(quantities[line.quantity_key])
-        : "",
+      quantity === undefined ? "" : String(quantity),
       number(weight?.dozen),
       number(weight?.net),
       `${line.wastage_pct}%`,
@@ -65,10 +186,12 @@ export function consumptionExport(
         line.consumption_per_unit,
         line.weight_to_kg,
         line.wastage_pct,
-        quantities[key]
+        lineQuantity(line, quantities)
       )
     )
-    const extended = Object.hasOwn(quantities, key)
+    const extended = group.some(
+      (line) => lineQuantity(line, quantities) !== undefined
+    )
     return [
       row,
       [
@@ -98,7 +221,7 @@ export function consumptionExport(
           line.consumption_per_unit,
           line.weight_to_kg,
           line.wastage_pct,
-          quantities[line.quantity_key]
+          lineQuantity(line, quantities)
         )?.gross ?? 0),
       0
     )
@@ -107,7 +230,7 @@ export function consumptionExport(
       "",
       "",
       "",
-      pieces === null ? "" : String(pieces),
+      pieces == null ? "" : String(pieces),
       "",
       "",
       "",
@@ -123,7 +246,7 @@ export function consumptionExport(
       : "DESIGNER YARN CONSUMPTION",
     meta: [
       `Buyer: ${request.buyer ?? ""} | Style: ${request.style_no ?? ""} | Revision: ${request.revision_no}`,
-      `PO: ${breakdown?.po_number ?? ""} | Date: ${breakdown?.calculation_date ?? metadata?.sheet_date ?? ""} | Quantity (pcs): ${breakdown && pieces !== null ? pieces : ""}`,
+      `PO: ${breakdown?.po_number ?? ""} | Date: ${breakdown?.calculation_date ?? metadata?.sheet_date ?? ""} | Quantity (pcs): ${pieces ?? ""}`,
       `Merchandiser: ${request.requested_by ?? ""} | Designer: ${request.prepared_by ?? ""}`,
       `Gauge & ply: ${metadata?.gauge_ply ?? ""} | Size ratio: ${metadata?.size_ratio ?? ""}`,
       `Yarn: ${metadata?.yarn_type ?? ""}`,
@@ -149,8 +272,8 @@ export function consumptionExport(
 export async function consumptionPdf(sheets: ConsumptionExport[]) {
   const { jsPDF } = await import("jspdf")
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" })
-  const widths = [37, 35, 65, 30, 20, 23, 23, 18, 26]
   const margin = 10
+  let widths: number[] = []
   const row = (cells: string[], y: number, heading = false) => {
     doc.setFont("helvetica", heading ? "bold" : "normal").setFontSize(7)
     const wrapped = cells.map(
@@ -177,6 +300,10 @@ export async function consumptionPdf(sheets: ConsumptionExport[]) {
     return height
   }
   sheets.forEach((sheet, index) => {
+    widths =
+      sheet.headers.length === 9
+        ? [37, 35, 65, 30, 20, 23, 23, 18, 26]
+        : sheet.headers.map(() => 277 / sheet.headers.length)
     if (index) doc.addPage()
     doc
       .setFont("helvetica", "bold")
@@ -196,7 +323,8 @@ export async function consumptionPdf(sheets: ConsumptionExport[]) {
         8,
         ...cells.map(
           (value, i) =>
-            (doc.splitTextToSize(value, widths[i] - 3) as string[]).length *
+            (doc.splitTextToSize(plain(value), widths[i] - 3) as string[])
+              .length *
               3.2 +
             3
         )

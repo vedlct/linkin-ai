@@ -2,6 +2,7 @@ import {
   ArrowUpFromLine,
   CheckCircle2,
   ClipboardList,
+  Eye,
   Pencil,
   Plus,
   RotateCcw,
@@ -12,6 +13,7 @@ import {
 import { Dialog } from "radix-ui"
 import { useMemo, useRef, useState } from "react"
 import { useForm } from "react-hook-form"
+import { Link } from "react-router"
 import { toast } from "sonner"
 
 import { DataTable } from "@/components/shared/data-table"
@@ -49,8 +51,9 @@ import { makeDesignerDraft, type DesignerDraft } from "./designer-yarn-draft"
 import { DesignerYarnSheet } from "./DesignerYarnSheet"
 import { MerchandisingYarnBreakdown } from "./MerchandisingYarnBreakdown"
 import "./yarn-sheets.css"
-import { ConsumptionExportButtons } from "./ConsumptionExportButtons"
-import { ConsumptionHandovers } from "./ConsumptionHandovers"
+import { ConsumptionExportButtons, ConsumptionPdfButton } from "./ConsumptionExportButtons"
+import { consumptionExport, requestExport } from "./consumption-export"
+import { useGetSharedYarnInventoryQuery } from "./consumption-handover-api"
 
 /**
  * What one garment takes.
@@ -80,7 +83,7 @@ const stateTone: Record<DesignRequestState, string> = {
 type SheetView = "designer" | "breakdown"
 
 /**
- * queue: "design" — what Design owes; "merchandising" — what waits for an
+ * queue: "design" — Design's requests and their outcomes; "merchandising" — what waits for an
  * approval; "merchandise" — the merchandiser's own view, every sheet they asked
  * for, including the ones still with Design; "all" — the Design dashboard.
  */
@@ -90,16 +93,26 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
   const isMerchandising =
     user?.role === "merchandising_user" || user?.role === "super_admin"
 
-  const [filter, setFilter] = useState(queue === "design" ? "With Design" : "Everything")
+  const [filter, setFilter] = useState("Everything")
   const [search, setSearch] = useState("")
   const [openId, setOpenId] = useState<number | null>(null)
   const sheetTrigger = useRef<HTMLElement | null>(null)
   const [selectedSheets, setSelectedSheets] = useState<number[]>([])
 
-  const requests = useGetDesignRequestsQuery(queue === "all" || queue === "merchandise" ? undefined : { queue })
+  const requests = useGetDesignRequestsQuery(queue === "merchandising" ? { queue } : undefined)
   const summary = useGetDesignQueueSummaryQuery(undefined)
   const detail = useGetDesignRequestQuery(openId as number, { skip: openId === null })
   const reference = useGetReferenceDataQuery(isMerchandising ? "materials,units,colours,sizes,styles,buyers" : "materials,units,colours,sizes,styles")
+  const sharedReports = useGetSharedYarnInventoryQuery(undefined, {
+    skip: queue !== "merchandise" || !isMerchandising,
+    pollingInterval: 15000,
+    refetchOnFocus: true,
+    refetchOnMountOrArgChange: true,
+  })
+  const returnedRequests = useMemo(
+    () => new Set(sharedReports.data?.map((report) => report.request_id)),
+    [sharedReports.data]
+  )
 
   const [raise, raising] = useCreateStyleDesignRequestsMutation()
   const [saveLines, savingLines] = useReplaceDesignLinesMutation()
@@ -187,6 +200,9 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
   const handOver = async (id: number) => {
     try {
       await submit(id).unwrap()
+      if (queue === "design") {
+        setFilter((current) => current === "Everything" ? current : "Awaiting approval")
+      }
       toast.success("Handed over for approval.")
     } catch (error) {
       toast.error(messageOf(error, "It was not handed over."))
@@ -205,20 +221,17 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
       toast.error("Enter at least one yarn line.")
       return
     }
-    if (editableRows.some((line) => !line.material_id || !line.uom_id || !(Number(line.consumption_per_unit) > 0))) {
-      toast.error("Choose a material and unit and enter a positive net weight for each yarn line.")
+    if (editableRows.some((line) => !(Number(line.consumption_per_unit) > 0))) {
+      toast.error("Enter a positive weight in Combo 01 for each yarn line.")
+      return
+    }
+    if (editableRows.some((line) => !line.combo_name && (!line.material_id || !line.uom_id))) {
+      toast.error("Choose a material and unit for existing colour or size lines.")
       return
     }
     const comboRows = editableRows.filter((line) => line.combo_name)
     if (comboRows.length && comboRows.length !== editableRows.length) {
       toast.error("Use combos for every line or keep the existing colour and size scopes.")
-      return
-    }
-    if (comboRows.some((line) => (
-      materials.find((material) => String(material.id) === line.material_id)?.category !== "Yarn" ||
-      units.find((unit) => String(unit.id) === line.uom_id)?.family !== "weight"
-    ))) {
-      toast.error("Choose a yarn material and a weight unit for every combo line.")
       return
     }
     if (editableRows.some((line) => Number(line.wastage_pct) < 0 || Number(line.wastage_pct) > 99.99)) {
@@ -236,8 +249,8 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
           sheet_date: draft.details.sheet_date || null,
         },
         lines: editableRows.map((line) => ({
-          material_id: Number(line.material_id),
-          uom_id: Number(line.uom_id),
+          ...(line.material_id ? { material_id: Number(line.material_id) } : {}),
+          ...(line.uom_id ? { uom_id: Number(line.uom_id) } : {}),
           consumption_per_unit: Number(line.consumption_per_unit),
           wastage_pct: Number(line.wastage_pct),
           ...(line.colour_id ? { colour_id: Number(line.colour_id) } : {}),
@@ -330,17 +343,27 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
     },
     {
       key: "state",
-      header: "Whose turn",
+      header: queue === "merchandise" ? "Status" : "Whose turn",
+      value: (row) => returnedRequests.has(row.id) ? "Returned by Yarn" : row.state,
       render: (row) => (
         <div className="space-y-1">
-          <span
-            className={cn(
-              "inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold",
-              stateTone[row.state]
-            )}
-          >
-            {row.state}
-          </span>
+          {returnedRequests.has(row.id) ? (
+            <Link
+              to="/merchandise/inventory/yarn"
+              className="inline-flex rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:underline dark:bg-emerald-500/15 dark:text-emerald-300"
+            >
+              Returned by Yarn
+            </Link>
+          ) : (
+            <span
+              className={cn(
+                "inline-flex rounded-full px-2.5 py-1 text-[11px] font-semibold",
+                stateTone[row.state]
+              )}
+            >
+              {row.state}
+            </span>
+          )}
           {row.rejection_reason ? (
             <p className="max-w-[16rem] text-[11px] text-rose-600">{row.rejection_reason}</p>
           ) : null}
@@ -353,6 +376,15 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
       sortable: false,
       render: (row) => (
         <div className="flex flex-wrap justify-end gap-1">
+          {queue !== "design" && queue !== "merchandise" && (
+            <ConsumptionPdfButton label="Request PDF" build={() => [requestExport(row)]} />
+          )}
+          {queue === "design" && !canEdit(row) ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => open(row, "designer")}>
+              <Eye />
+              View sheet
+            </Button>
+          ) : null}
           {canEdit(row) ? (
             <Button type="button" variant="outline" size="sm" onClick={() => startEditing(row)}>
               <Pencil />
@@ -513,13 +545,16 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
         </>
       )}
 
-      <Dialog.Root open={openId !== null} onOpenChange={(next) => {
-        if (!next && !savingLines.isLoading && !submitting.isLoading) close()
-      }}>
+      <Dialog.Root
+        open={openId !== null}
+        onOpenChange={(next) => {
+          if (!next && !savingLines.isLoading && !submitting.isLoading) close()
+        }}
+      >
         <Dialog.Portal>
           <Dialog.Overlay className="fixed inset-0 z-50 bg-black/55" />
           <Dialog.Content
-            className="fixed top-1/2 left-1/2 z-50 flex max-h-[94dvh] w-[calc(100%-1rem)] max-w-[90rem] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl outline-none sm:w-[calc(100%-3rem)]"
+            className="fixed top-1/2 left-1/2 z-50 flex max-h-[94dvh] w-[calc(100%_-_1rem)] max-w-[90rem] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border bg-card shadow-2xl outline-none sm:w-[calc(100%_-_3rem)]"
             onCloseAutoFocus={(event) => {
               event.preventDefault()
               sheetTrigger.current?.focus()
@@ -542,41 +577,37 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
               </Dialog.Close>
             </div>
             <div className="min-h-0 overflow-y-auto overscroll-contain">
-      {activeRequest ? (
-        <SheetPanel
-          key={activeRequest.id}
-          request={activeRequest}
-          view={view}
-          onViewChange={setView}
-          canBreakDown={canUseBreakdown(activeRequest)}
-          canEdit={canEdit(activeRequest)}
-          canHandOver={isDesign && activeRequest.status === "Draft"}
-          draft={editing === activeRequest.id ? drafts[activeRequest.id] ?? null : null}
-          onDraftChange={(draft) => setDrafts((previous) => ({ ...previous, [activeRequest.id]: draft }))}
-          onEdit={() => startEditing(activeRequest)}
-          onCancelEditing={() => forgetDraft(activeRequest.id)}
-          onSave={(send) => void saveDesignerSheet(activeRequest.id, send)}
-          onHandOver={() => {
-            if (drafts[activeRequest.id]) startEditing(activeRequest)
-            else void handOver(activeRequest.id)
-          }}
-          materials={materials}
-          units={units}
-          colours={colours}
-          sizes={sizes}
-          busy={savingLines.isLoading || submitting.isLoading}
-        />
-      ) : (
-        detail.isError ? (
-          <EmptyState title="This sheet could not be opened" description={messageOf(detail.error, "The server did not answer.")} />
-        ) : <LoadingState />
-      )}
+              {activeRequest ? (
+                <SheetPanel
+                  key={activeRequest.id}
+                  request={activeRequest}
+                  view={view}
+                  onViewChange={setView}
+                  canBreakDown={canUseBreakdown(activeRequest)}
+                  canEdit={canEdit(activeRequest)}
+                  canHandOver={isDesign && activeRequest.status === "Draft"}
+                  draft={editing === activeRequest.id ? drafts[activeRequest.id] ?? null : null}
+                  onDraftChange={(draft) => setDrafts((previous) => ({ ...previous, [activeRequest.id]: draft }))}
+                  onEdit={() => startEditing(activeRequest)}
+                  onCancelEditing={() => forgetDraft(activeRequest.id)}
+                  onSave={(send) => void saveDesignerSheet(activeRequest.id, send)}
+                  onHandOver={() => {
+                    if (drafts[activeRequest.id]) startEditing(activeRequest)
+                    else void handOver(activeRequest.id)
+                  }}
+                  materials={materials}
+                  units={units}
+                  colours={colours}
+                  sizes={sizes}
+                  busy={savingLines.isLoading || submitting.isLoading}
+                />
+              ) : detail.isError ? (
+                <EmptyState title="This sheet could not be opened" description={messageOf(detail.error, "The server did not answer.")} />
+              ) : <LoadingState />}
             </div>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-
-      {isMerchandising && <ConsumptionHandovers door="merchandise" />}
 
       <RecordFormModal
         open={raiseShown}
@@ -744,10 +775,10 @@ function SheetPanel({
 
   return (
     <section className="space-y-4 p-4 sm:p-6">
-          <p className="text-xs text-muted-foreground">
-            Revision {request.revision_no} · {request.state}
-            {request.approved_by ? ` · Approved by ${request.approved_by}` : ""}
-          </p>
+      <p className="text-xs text-muted-foreground">
+        Revision {request.revision_no} · {request.state}
+        {request.approved_by ? ` · Approved by ${request.approved_by}` : ""}
+      </p>
 
       {request.remarks && <p className="rounded-lg bg-secondary/60 px-3 py-2 text-sm">{request.remarks}</p>}
 
@@ -783,7 +814,12 @@ function SheetPanel({
       </div>
 
       {!showingBreakdown && (
-        <DesignerYarnSheet request={request} draft={draft} onChange={onDraftChange} materials={materials} units={units} colours={colours} sizes={sizes} busy={busy} />
+        <>
+          {request.lines.length > 0 && (
+            <ConsumptionPdfButton label="Design Sheet PDF" build={() => [consumptionExport(request)]} />
+          )}
+          <DesignerYarnSheet request={request} draft={draft} onChange={onDraftChange} materials={materials} units={units} colours={colours} sizes={sizes} busy={busy} />
+        </>
       )}
       {canBreakDown && (openedBreakdown || showingBreakdown) && (
         <div hidden={!showingBreakdown}>

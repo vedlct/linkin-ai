@@ -178,6 +178,8 @@ Route::prefix('v1')->group(function () {
             ->middleware('module:merchandise,write')->whereNumber('id');
         Route::post('consumption-handovers/{id}/receive', [ConsumptionHandoverController::class, 'receive'])
             ->middleware('module:yarn,write')->whereNumber('id');
+        Route::put('consumption-handovers/{id}/inventory', [ConsumptionHandoverController::class, 'saveInventory'])
+            ->middleware('module:yarn,write')->whereNumber('id');
         Route::post('consumption-handovers/{id}/qc', [ConsumptionHandoverController::class, 'inspect'])
             ->middleware('module:quality,write')->whereNumber('id');
         Route::post('consumption-handovers/{id}/share', [ConsumptionHandoverController::class, 'share'])

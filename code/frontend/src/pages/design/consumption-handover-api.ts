@@ -9,6 +9,20 @@ export type ReceiptRow = {
   received: number
   lot_no?: string
 }
+export type YarnInventoryReport = {
+  version: number
+  columns: {
+    date: string
+    kind: "receipt" | "replacement" | "return"
+    reference?: string | null
+  }[]
+  rows: {
+    source_item_id: number
+    supplier?: string | null
+    remarks?: string | null
+    quantities: (number | null)[]
+  }[]
+}
 export type SheetHandover = {
   id: number
   request_id: number
@@ -23,6 +37,7 @@ export type SheetHandover = {
     buyer: string
     pieces: number
     revision: number
+    sheet_details?: { yarn_type?: string | null } | null
     lines: Array<{
       source_item_id: number
       combo: string
@@ -32,6 +47,7 @@ export type SheetHandover = {
       composition: string
       supplier: string
       pieces: number
+      wastage_pct: number
       unit: string
       required_qty: number
       dozen_lbs: number | null
@@ -40,6 +56,7 @@ export type SheetHandover = {
     }>
   }
   receipt: { rows: ReceiptRow[]; remarks?: string } | null
+  inventory?: YarnInventoryReport | null
   qc_result: {
     status: "Pass" | "Fail" | "Conditional"
     remarks?: string
@@ -61,6 +78,18 @@ const handovers = baseApi.injectEndpoints({
         call(async () => (await api.get("/consumption-handovers")).data.data),
       providesTags: [{ type: "Design", id: "handovers" }],
     }),
+    getSharedYarnInventory: builder.query<SheetHandover[], void>({
+      queryFn: () =>
+        call(
+          async () =>
+            (
+              await api.get("/consumption-handovers", {
+                params: { shared_inventory: 1 },
+              })
+            ).data.data
+        ),
+      providesTags: [{ type: "Design", id: "handovers" }],
+    }),
     sendConsumptionToYarn: builder.mutation<
       SheetHandover,
       { id: number; po_number: string }
@@ -78,16 +107,21 @@ const handovers = baseApi.injectEndpoints({
     }),
     updateConsumptionHandover: builder.mutation<
       SheetHandover,
-      { id: number; action: "receive" | "qc" | "share"; body?: unknown }
+      {
+        id: number
+        action: "receive" | "qc" | "share" | "inventory"
+        body?: unknown
+      }
     >({
       queryFn: ({ id, action, body }) =>
         call(
           async () =>
             (
-              await api.post(
-                `/consumption-handovers/${id}/${action}`,
-                body ?? {}
-              )
+              await api.request({
+                method: action === "inventory" ? "put" : "post",
+                url: `/consumption-handovers/${id}/${action}`,
+                data: body ?? {},
+              })
             ).data.data
         ),
       invalidatesTags: [{ type: "Design", id: "handovers" }, "Notifications"],
@@ -96,6 +130,7 @@ const handovers = baseApi.injectEndpoints({
 })
 export const {
   useGetConsumptionHandoversQuery,
+  useGetSharedYarnInventoryQuery,
   useSendConsumptionToYarnMutation,
   useUpdateConsumptionHandoverMutation,
 } = handovers

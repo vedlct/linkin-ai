@@ -102,7 +102,7 @@ class YarnFlow
             ->where('i.request_id', $sheet->request_id)
             ->where('m.material_category', 'Yarn')
             ->get([
-                'i.colour_id', 'c.colour_name', 'i.consumption_per_unit', 'i.wastage_pct',
+                'i.item_id', 'i.colour_id', 'i.size_id', 'c.colour_name', 'i.consumption_per_unit', 'i.wastage_pct',
                 'i.combo_name', 'i.yarn_colour_name', 'i.yarn_colour_code', 'i.yarn_composition',
                 'u.uom_code', 'u.uom_family', 'u.factor_to_base', 'i.yarn_count', 'm.material_name',
                 'm.composition', 'm.count_or_spec',
@@ -115,8 +115,9 @@ class YarnFlow
         $lines = [];
         $usesCombos = $consumption->contains(fn ($line) => filled($line->combo_name));
         $quantities = $usesCombos ? YarnConsumptionSheet::quantitiesFor((int) $sheet->request_id, $po->po_number) : null;
-        $hasBreakdown = $usesCombos && YarnConsumptionSheet::hasCompleteComboQuantities($consumption, $quantities)
-            && array_sum($quantities) > 0;
+        $calculationQty = $quantities === null ? null : YarnConsumptionSheet::pieceCount($consumption, $quantities);
+        $hasBreakdown = $usesCombos && YarnConsumptionSheet::hasCompleteQuantities($consumption, $quantities)
+            && $calculationQty > 0;
 
         foreach ($usesCombos ? [] : $consumption as $item) {
             $composition = trim(($item->composition ?: $item->material_name).' '.($item->yarn_count ?: $item->count_or_spec ?: ''));
@@ -164,7 +165,7 @@ class YarnFlow
             'style' => $po->style_no ?? $po->style_name ?? '',
             'buyer' => $po->buyer_name ?? $po->schedule_buyer_label ?? '',
             'confirmed_qty' => $confirmed,
-            'calculation_qty' => $usesCombos && $hasBreakdown ? array_sum($quantities) : null,
+            'calculation_qty' => $hasBreakdown ? $calculationQty : null,
             'design' => $sheet?->status,
             // Why no requirement can be worked out yet, if it cannot.
             'blocked' => $blocked,
@@ -178,7 +179,7 @@ class YarnFlow
         $groups = [];
         foreach ($consumption as $item) {
             $combo = YarnConsumptionSheet::quantityKey($item->combo_name, null, null);
-            $quantity = (int) ($quantities[$combo] ?? 0);
+            $quantity = YarnConsumptionSheet::lineQuantity($item, $quantities) ?? 0;
             if ($quantity <= 0 || $item->uom_family !== 'weight') {
                 continue;
             }
@@ -192,7 +193,7 @@ class YarnFlow
             );
             $key = mb_strtolower($composition."\u{0}".$colour);
             $groups[$key] ??= ['composition' => $composition, 'colour' => $colour, 'combos' => [], 'required' => 0.0];
-            $groups[$key]['combos'][$combo] = $quantity;
+            $groups[$key]['combos'][$combo] = max($groups[$key]['combos'][$combo] ?? 0, $quantity);
             $net = (float) $item->consumption_per_unit * (float) $item->factor_to_base * $quantity;
             $groups[$key]['required'] += $net * (1 + (float) $item->wastage_pct / 100);
         }

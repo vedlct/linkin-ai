@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/shared/page-header"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/hooks/use-auth"
 import { cn } from "@/lib/utils"
+import { SharedYarnInventory } from "@/pages/design/SharedYarnInventory"
 
 import { Segmented, YarnWork } from "./yarn-bits"
 import { card, chip, day, field, kg, label, num, stageTone, td, th, useGetYarnDeliveriesQuery, useGetYarnLinesQuery } from "./yarn-flow-api"
@@ -21,7 +22,7 @@ import { card, chip, day, field, kg, label, num, stageTone, td, th, useGetYarnDe
  * The merchandiser reads the same record from their own menu.
  */
 
-type Tab = "record" | "due"
+type Tab = "record" | "due" | "handovers"
 
 export function YarnInventoryPage({ merchandise = false }: { merchandise?: boolean }) {
   const { user } = useAuth()
@@ -29,7 +30,8 @@ export function YarnInventoryPage({ merchandise = false }: { merchandise?: boole
   const lines = useGetYarnLinesQuery({ door, all: true })
   const deliveries = useGetYarnDeliveriesQuery({ door, all: true })
   const [params, setParams] = useSearchParams()
-  const tab: Tab = params.get("tab") === "due" ? "due" : "record"
+  const selectedTab = params.get("tab")
+  const tab: Tab = selectedTab === "due" ? "due" : merchandise && selectedTab !== "record" ? "handovers" : "record"
 
   const allLines = useMemo(() => lines.data ?? [], [lines.data])
   const lineById = useMemo(() => new Map(allLines.map((l) => [l.id, l])), [allLines])
@@ -115,13 +117,24 @@ export function YarnInventoryPage({ merchandise = false }: { merchandise?: boole
       <PageHeader
         title="Yarn Inventory"
         actions={
-          <Button type="button" variant="outline" onClick={() => void exportExcel()}>
+          tab !== "handovers" && <Button type="button" variant="outline" onClick={() => void exportExcel()}>
             <Download className="size-4" /> Export to Excel
           </Button>
         }
       />
       {merchandise ? null : <YarnWork />}
 
+      <Segmented
+        value={tab}
+        onChange={(key) => setParams(key === (merchandise ? "handovers" : "record") ? {} : { tab: key }, { replace: true })}
+        options={[
+          ...merchandise ? [{ key: "handovers", label: "Handover reports" }] : [],
+          { key: "record", label: "Inventory record", count: shownRecord.length },
+          { key: "due", label: "Outstanding", count: due.length },
+        ]}
+      />
+
+      {tab === "handovers" ? <SharedYarnInventory /> : <>
       <section className={cn(card, "grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4")}>
         <div>
           <label className={label} htmlFor="inv-merch">Merchandiser</label>
@@ -152,15 +165,6 @@ export function YarnInventoryPage({ merchandise = false }: { merchandise?: boole
           </span>
         </div>
       </section>
-
-      <Segmented
-        value={tab}
-        onChange={(key) => setParams(key === "record" ? {} : { tab: key }, { replace: true })}
-        options={[
-          { key: "record", label: "Inventory record", count: shownRecord.length },
-          { key: "due", label: "Outstanding", count: due.length },
-        ]}
-      />
 
       {tab === "record" ? (
         shownRecord.length === 0 ? (
@@ -246,6 +250,7 @@ export function YarnInventoryPage({ merchandise = false }: { merchandise?: boole
       <p className="text-xs text-muted-foreground">
         Final Inventory = the QC-accepted qty the yarn controller confirmed (the latest confirmed revision). Outstanding = PI Qty − total received for that PI line. PI qty is never inventory.
       </p>
+      </>}
     </div>
   )
 }

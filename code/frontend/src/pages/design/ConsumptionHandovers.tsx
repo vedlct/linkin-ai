@@ -6,10 +6,16 @@ import { messageOf } from "../budget/budget-format"
 import {
   useGetConsumptionHandoversQuery,
   useUpdateConsumptionHandoverMutation,
-  type ReceiptRow,
   type SheetHandover,
 } from "./consumption-handover-api"
 import { sheetNumber } from "./yarn-sheet-format"
+import { HandoverInventorySheet } from "./HandoverInventorySheet"
+import { ConsumptionPdfButton } from "./ConsumptionExportButtons"
+import {
+  inventoryReportExports,
+  sentBreakdownExport,
+} from "./consumption-export"
+import { inventoryForHandover } from "./yarn-handover-inventory"
 import "./yarn-sheets.css"
 
 type Door = "merchandise" | "yarn" | "quality"
@@ -37,8 +43,9 @@ export function ConsumptionHandovers({ door }: { door: Door }) {
         Consumption handovers — Yarn & Accessories
       </h2>
       <p className="text-sm text-muted-foreground">
-        Approved sheet → received material → QC test → Yarn shares the final
-        result.
+        {door === "quality"
+          ? "Receipts and QC results"
+          : "Yarn inventory reports for approved consumption sheets"}
       </p>
       <div className="flex flex-wrap gap-2">
         <input
@@ -120,20 +127,9 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
   const canWrite =
     user?.role === "super_admin" || user?.writable?.includes(door)
   const [update, saving] = useUpdateConsumptionHandoverMutation()
-  const [receipts, setReceipts] = useState<ReceiptRow[]>(
-    () =>
-      row.receipt?.rows ??
-      row.snapshot.lines
-        .filter((line) => line.pieces > 0 && line.category === "Yarn")
-        .map((line) => ({
-          source_item_id: line.source_item_id,
-          category: "Yarn",
-          name: line.colour || line.name,
-          unit: line.unit,
-          received: Number(line.required_qty.toFixed(5)),
-          lot_no: "",
-        }))
-  )
+  const [inventory, setInventory] = useState(() => inventoryForHandover(row))
+  const [inventoryChanged, setInventoryChanged] = useState(false)
+  const receipts = row.receipt?.rows ?? []
   const [figures, setFigures] = useState(() =>
     (row.receipt?.rows ?? []).map((item, index) => ({
       index,
@@ -143,41 +139,90 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
   )
   const [status, setStatus] = useState<"Pass" | "Fail" | "Conditional">("Pass")
   const [remarks, setRemarks] = useState("")
-  const receiving = door === "yarn" && row.stage === "Sent to Yarn" && canWrite
   const inspecting = door === "quality" && row.stage === "With QC" && canWrite
-  const save = async (action: "receive" | "qc" | "share") => {
+  const editingInventory =
+    door === "yarn" && row.stage !== "Shared final" && canWrite
+  const save = async (action: "qc" | "share" | "inventory") => {
+    if (action !== "qc" && inventory.columns.some((column) => !column.date)) {
+      toast.error("Enter a date for every movement column.")
+      return
+    }
+    if (
+      action === "share" &&
+      !inventory.rows.some((line) =>
+        line.quantities.some((quantity) => quantity !== null)
+      )
+    ) {
+      toast.error("Enter a dated quantity before sending the inventory report.")
+      return
+    }
     try {
-      await update({
+      const result = await update({
         id: row.id,
         action,
         body:
-          action === "receive"
-            ? { rows: receipts, remarks }
-            : action === "qc"
-              ? { status, rows: figures, remarks }
-              : {},
+          action === "qc"
+            ? { status, rows: figures, remarks }
+            : action === "inventory"
+              ? inventory
+              : { inventory },
       }).unwrap()
+      if (action === "inventory" && result.inventory) {
+        setInventory(result.inventory)
+        setInventoryChanged(false)
+      }
       toast.success(
-        action === "receive"
-          ? "Receipt saved and sent to QC."
-          : action === "qc"
-            ? "QC result returned to Yarn."
-            : "Final result shared with the merchandiser."
+        action === "qc"
+          ? "QC result returned to Yarn."
+          : action === "inventory"
+            ? "Yarn inventory report saved."
+            : "Inventory report sent to the merchandiser."
       )
     } catch (error) {
       toast.error(messageOf(error, "The handover was not updated."))
     }
   }
-  const receiptChange = (index: number, patch: Partial<ReceiptRow>) =>
-    setReceipts((items) =>
-      items.map((item, i) => (i === index ? { ...item, ...patch } : item))
-    )
+  const inventoryActions = door === "yarn" && (
+    <div className="flex flex-wrap items-center gap-2">
+      {!inventoryChanged && (inventory.version > 0 || row.receipt) && (
+        <ConsumptionPdfButton
+          label="Inventory PDF"
+          build={() => inventoryReportExports(row, inventory)}
+        />
+      )}
+      {editingInventory && (
+        <>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!inventoryChanged || saving.isLoading}
+            onClick={() => void save("inventory")}
+          >
+            Save inventory report
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saving.isLoading}
+            onClick={() => void save("share")}
+          >
+            Send to Merchandiser
+          </Button>
+        </>
+      )}
+    </div>
+  )
   return (
     <div className="yarn-sheet mt-4 space-y-3">
       <p>
         Buyer: {row.snapshot.buyer} · Sheet revision {row.snapshot.revision} ·
         Sent {row.sent_at}
       </p>
+      <ConsumptionPdfButton
+        label="Sent to Yarn PDF"
+        build={() => [sentBreakdownExport(row)]}
+      />
       <details>
         <summary className="cursor-pointer font-medium">
           Approved yarn breakdown (snapshot)
@@ -225,7 +270,25 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
           </table>
         </div>
       </details>
-      {(receiving || row.receipt) && (
+      {door === "yarn" && inventory.rows.length > 0 && (
+        <>
+          <HandoverInventorySheet
+            handover={row}
+            report={inventory}
+            busy={saving.isLoading}
+            actions={inventoryActions}
+            onChange={
+              editingInventory
+                ? (next) => {
+                    setInventory(next)
+                    setInventoryChanged(true)
+                  }
+                : undefined
+            }
+          />
+        </>
+      )}
+      {door !== "yarn" && receipts.length > 0 && (
         <div className="overflow-auto">
           <table className="yarn-sheet-grid min-w-[700px]">
             <thead>
@@ -238,94 +301,25 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
                   "Lot",
                   "Accepted",
                   "Rejected",
-                  ...(receiving ? ["Actions"] : []),
-                ].map((h) => (
-                  <th key={h}>{h}</th>
+                ].map((heading) => (
+                  <th key={heading} scope="col">
+                    {heading}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {receipts.map((item, i) => {
-                const result = row.qc_result?.rows.find((r) => r.index === i)
+                const result = row.qc_result?.rows.find(
+                  (entry) => entry.index === i
+                )
                 return (
                   <tr key={i}>
                     <td>{item.category}</td>
-                    <td>
-                      {receiving && item.category === "Accessory" ? (
-                        <input
-                          aria-label={`Accessory ${i + 1} name`}
-                          maxLength={150}
-                          className={input}
-                          value={item.name}
-                          onChange={(e) =>
-                            receiptChange(i, { name: e.target.value })
-                          }
-                        />
-                      ) : (
-                        item.name
-                      )}
-                    </td>
-                    <td>
-                      {receiving && item.category === "Accessory" ? (
-                        <select
-                          aria-label={`Accessory ${i + 1} unit`}
-                          className={input}
-                          value={item.unit}
-                          onChange={(e) =>
-                            receiptChange(i, { unit: e.target.value })
-                          }
-                        >
-                          {[
-                            "PCS",
-                            "SET",
-                            "MTR",
-                            "DOZ",
-                            "ROLL",
-                            "KG",
-                            "LBS",
-                            "GM",
-                          ].map((v) => (
-                            <option key={v}>{v}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        item.unit
-                      )}
-                    </td>
-                    <td>
-                      {receiving ? (
-                        <input
-                          aria-label={`${item.name || "Accessory"} received`}
-                          type="number"
-                          min="0.00001"
-                          step="any"
-                          className={input}
-                          value={item.received}
-                          onChange={(e) =>
-                            receiptChange(i, {
-                              received: Number(e.target.value),
-                            })
-                          }
-                        />
-                      ) : (
-                        sheetNumber(item.received)
-                      )}
-                    </td>
-                    <td>
-                      {receiving ? (
-                        <input
-                          aria-label={`${item.name} lot`}
-                          maxLength={100}
-                          className={input}
-                          value={item.lot_no ?? ""}
-                          onChange={(e) =>
-                            receiptChange(i, { lot_no: e.target.value })
-                          }
-                        />
-                      ) : (
-                        item.lot_no || "—"
-                      )}
-                    </td>
+                    <td>{item.name}</td>
+                    <td>{item.unit}</td>
+                    <td>{sheetNumber(item.received)}</td>
+                    <td>{item.lot_no || "?"}</td>
                     {(["accepted", "rejected"] as const).map((key) => (
                       <td key={key}>
                         {inspecting ? (
@@ -337,12 +331,15 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
                             step="any"
                             className={input}
                             value={figures[i]?.[key] ?? 0}
-                            onChange={(e) =>
+                            onChange={(event) =>
                               setFigures((all) =>
-                                all.map((v, n) =>
-                                  n === i
-                                    ? { ...v, [key]: Number(e.target.value) }
-                                    : v
+                                all.map((entry, index) =>
+                                  index === i
+                                    ? {
+                                        ...entry,
+                                        [key]: Number(event.target.value),
+                                      }
+                                    : entry
                                 )
                               )
                             }
@@ -350,48 +347,16 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
                         ) : result ? (
                           sheetNumber(result[key])
                         ) : (
-                          "—"
+                          "?"
                         )}
                       </td>
                     ))}
-                    {receiving && (
-                      <td>
-                        {item.category === "Accessory" && (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() =>
-                              setReceipts((all) =>
-                                all.filter((_, index) => index !== i)
-                              )
-                            }
-                          >
-                            Remove
-                          </Button>
-                        )}
-                      </td>
-                    )}
                   </tr>
                 )
               })}
             </tbody>
           </table>
         </div>
-      )}
-      {receiving && (
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={saving.isLoading}
-          onClick={() =>
-            setReceipts((all) => [
-              ...all,
-              { category: "Accessory", name: "", unit: "PCS", received: 1 },
-            ])
-          }
-        >
-          Add accessory
-        </Button>
       )}
       {inspecting && (
         <label className="flex items-center gap-2">
@@ -407,25 +372,18 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
           </select>
         </label>
       )}
-      {(receiving || inspecting) && (
+      {inspecting && (
         <>
           <textarea
-            aria-label="Receipt or QC remarks"
+            aria-label="QC remarks"
             className={input}
             maxLength={500}
-            placeholder={
-              inspecting
-                ? "Test findings / report reference"
-                : "Supplier, challan and receipt notes"
-            }
+            placeholder="Test findings / report reference"
             value={remarks}
             onChange={(e) => setRemarks(e.target.value)}
           />
-          <Button
-            disabled={saving.isLoading}
-            onClick={() => void save(receiving ? "receive" : "qc")}
-          >
-            {receiving ? "Receive & send to QC" : "Send QC result to Yarn"}
+          <Button disabled={saving.isLoading} onClick={() => void save("qc")}>
+            Send QC result to Yarn
           </Button>
         </>
       )}
@@ -439,11 +397,6 @@ function HandoverDetail({ row, door }: { row: SheetHandover; door: Door }) {
         <p className="text-xs text-muted-foreground">
           Received and sent to QC {row.received_at}
         </p>
-      )}
-      {door === "yarn" && row.stage === "QC Complete" && canWrite && (
-        <Button disabled={saving.isLoading} onClick={() => void save("share")}>
-          Confirm & share final result with merchandiser
-        </Button>
       )}
       {row.shared_at && (
         <p className="font-medium text-emerald-700">

@@ -33,6 +33,10 @@ class YarnConsumptionSheet
         if ($combo !== '') {
             $parts[] = self::normaliseName($line['yarn_colour_name'] ?? null);
             $parts[] = self::normaliseName($line['yarn_colour_code'] ?? null);
+            if (! isset($line['colour_id'], $line['size_id'])) {
+                $parts[] = self::normaliseName($line['yarn_composition'] ?? null);
+                $parts[] = self::normaliseName($line['yarn_count'] ?? null);
+            }
         }
 
         return json_encode($parts, JSON_THROW_ON_ERROR);
@@ -58,11 +62,25 @@ class YarnConsumptionSheet
         return $quantities === null ? null : json_decode($quantities, true, flags: JSON_THROW_ON_ERROR);
     }
 
-    public static function hasCompleteComboQuantities(Collection $items, ?array $quantities): bool
+    public static function lineQuantity(object $line, array $quantities): ?int
     {
-        return $quantities !== null && $items->every(fn ($item) => array_key_exists(
-            self::quantityKey($item->combo_name, null, null), $quantities,
-        ));
+        $group = self::quantityKey($line->combo_name, $line->colour_id, $line->size_id);
+
+        return $quantities['line:'.$line->item_id] ?? $quantities[$group] ?? null;
+    }
+
+    public static function hasCompleteQuantities(Collection $items, ?array $quantities): bool
+    {
+        return $quantities !== null && $items->isNotEmpty()
+            && $items->every(fn ($item) => self::lineQuantity($item, $quantities) !== null);
+    }
+
+    // Each garment in a combo can use several yarns. Count it once, using
+    // the highest populated row quantity for that combo.
+    public static function pieceCount(Collection $items, array $quantities): int
+    {
+        return $items->groupBy(fn ($item) => self::quantityKey($item->combo_name, $item->colour_id, $item->size_id))
+            ->sum(fn ($group) => $group->max(fn ($item) => self::lineQuantity($item, $quantities)) ?? 0);
     }
 
     public static function compositionLabel(string $composition, string $count): string
@@ -87,10 +105,12 @@ class YarnConsumptionSheet
         return $name === '' ? $code : $name.' ('.$code.')';
     }
 
-    public static function breakdowns(int $requestId): Collection
+    public static function breakdowns(int $requestId, ?string $poNumber = null): Collection
     {
         return DB::table('design_consumption_breakdowns')
-            ->where('request_id', $requestId)->orderBy('po_number')->get()
+            ->where('request_id', $requestId)
+            ->when($poNumber !== null, fn ($query) => $query->where('po_number', $poNumber))
+            ->orderBy('po_number')->get()
             ->map(fn ($row) => self::present(
                 $row->po_number,
                 $row->calculation_date,
@@ -108,7 +128,7 @@ class YarnConsumptionSheet
     ): array {
         $items = $request->items()->get(['item_id', 'combo_name', 'colour_id', 'size_id']);
         if (array_diff_key($quantities, self::quantityKeys($items))) {
-            throw new DomainRuleException('Some quantities refer to groups outside this consumption sheet.', 'unknown_quantity_key');
+            throw new DomainRuleException('Some quantities refer to yarn rows or groups outside this consumption sheet.', 'unknown_quantity_key');
         }
         if (array_diff_key($suppliers, array_fill_keys($items->modelKeys(), true))) {
             throw new DomainRuleException('Some suppliers refer to yarn rows outside this consumption sheet.', 'unknown_supplier_row');
@@ -146,6 +166,17 @@ class YarnConsumptionSheet
 
         foreach ($breakdowns as $row) {
             $quantities = json_decode($row->quantities, true, flags: JSON_THROW_ON_ERROR);
+            $remappedQuantities = [];
+            foreach ($quantities as $key => $quantity) {
+                if (str_starts_with($key, 'line:')) {
+                    $newId = $replacementIds->get(substr($key, 5));
+                    if ($newId !== null) {
+                        $remappedQuantities['line:'.$newId] = $quantity;
+                    }
+                } elseif (isset($quantityKeys[$key])) {
+                    $remappedQuantities[$key] = $quantity;
+                }
+            }
             $suppliers = [];
             foreach (json_decode($row->suppliers, true, flags: JSON_THROW_ON_ERROR) as $oldId => $supplier) {
                 $newId = $replacementIds->get($oldId);
@@ -155,7 +186,7 @@ class YarnConsumptionSheet
             }
 
             $values = [
-                'quantities' => self::encodeMap(array_intersect_key($quantities, $quantityKeys)),
+                'quantities' => self::encodeMap($remappedQuantities),
                 'suppliers' => self::encodeMap($suppliers),
             ];
             if ($sourceRequestId === null) {
@@ -173,6 +204,7 @@ class YarnConsumptionSheet
     private static function quantityKeys(Collection $items): array
     {
         return $items->mapWithKeys(fn ($item) => [
+            'line:'.$item->item_id => true,
             self::quantityKey($item->combo_name, $item->colour_id, $item->size_id) => true,
         ])->all();
     }
