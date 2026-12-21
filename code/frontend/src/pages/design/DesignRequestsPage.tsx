@@ -249,6 +249,7 @@ export function DesignRequestsPage({ queue = "all" }: { queue?: "design" | "merc
           sheet_date: draft.details.sheet_date || null,
         },
         lines: editableRows.map((line) => ({
+          source_item_id: line.sourceItemId,
           ...(line.material_id ? { material_id: Number(line.material_id) } : {}),
           ...(line.uom_id ? { uom_id: Number(line.uom_id) } : {}),
           consumption_per_unit: Number(line.consumption_per_unit),

@@ -1,4 +1,5 @@
 import { Plus, Settings2, Trash2 } from "lucide-react"
+import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
 import type {
@@ -149,7 +150,8 @@ export function DesignerYarnSheet({
         lines: [
           ...lines,
           blankLine(
-            Math.max(0, ...lines.map((line) => line.key)) + 1,
+            Math.max(0, ...lines.map((line) => line.key), ...originals.keys()) +
+              1,
             combo,
             scope
           ),
@@ -271,7 +273,57 @@ export function DesignerYarnSheet({
             const first = rows[0]
             const totals = totalsByGroup.get(group) ?? new Map()
             return (
-              <tbody key={group}>
+              <tbody key={first.key}>
+                {first.combo_name && (
+                  <tr className="yarn-sheet-group">
+                    <th colSpan={7} scope="rowgroup" className="text-left">
+                      {draft ? (
+                        <input
+                          key={first.combo_name}
+                          aria-label={`Combo title for ${first.combo_name}`}
+                          className="yarn-sheet-control max-w-64 font-semibold"
+                          defaultValue={first.combo_name}
+                          maxLength={100}
+                          disabled={busy}
+                          onBlur={(event) => {
+                            const name = event.currentTarget.value.trim()
+                            const key = lineGroup({
+                              ...first,
+                              combo_name: name,
+                            })
+                            if (!name || (key !== group && groups.has(key))) {
+                              event.currentTarget.value = first.combo_name
+                              if (name)
+                                toast.error(
+                                  "This combo title is already in use."
+                                )
+                              return
+                            }
+                            event.currentTarget.value = name
+                            if (name !== first.combo_name) {
+                              onChange({
+                                ...draft,
+                                lines: lines.map((line) =>
+                                  lineGroup(line) === group
+                                    ? { ...line, combo_name: name }
+                                    : line
+                                ),
+                              })
+                            }
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault()
+                              event.currentTarget.blur()
+                            }
+                          }}
+                        />
+                      ) : (
+                        first.combo_name
+                      )}
+                    </th>
+                  </tr>
+                )}
                 {rows.map((line) => {
                   const original = originals.get(line.key)
                   const unit = byUnit.get(line.uom_id)

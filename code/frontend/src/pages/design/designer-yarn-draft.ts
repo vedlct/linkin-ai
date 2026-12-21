@@ -4,6 +4,7 @@ import { localSheetDate } from "./yarn-sheet-format"
 
 export type LineDraft = {
   key: number
+  sourceItemId?: number
   material_id: string
   uom_id: string
   colour_id: string
@@ -51,6 +52,7 @@ export function makeDesignerDraft(request: DesignRequest): DesignerDraft {
     lines: request.lines.length
       ? request.lines.map((line) => ({
           key: line.id,
+          sourceItemId: line.id,
           material_id: String(line.material_id),
           uom_id: String(line.uom_id),
           colour_id: line.colour_id?.toString() ?? "",

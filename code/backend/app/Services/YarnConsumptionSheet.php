@@ -150,7 +150,7 @@ class YarnConsumptionSheet
     }
 
     /** Keep applicable quantities and remap supplier entries after a recipe edit or revision. */
-    public static function reconcileBreakdowns(DesignConsumptionRequest $request, Collection $previousItems, ?int $sourceRequestId = null): void
+    public static function reconcileBreakdowns(DesignConsumptionRequest $request, Collection $previousItems, ?int $sourceRequestId = null, array $renamedItems = []): void
     {
         $breakdowns = DB::table('design_consumption_breakdowns')->where('request_id', $sourceRequestId ?? $request->getKey())->get();
         if ($breakdowns->isEmpty()) {
@@ -161,7 +161,7 @@ class YarnConsumptionSheet
         $quantityKeys = self::quantityKeys($items);
         $newIds = $items->mapWithKeys(fn ($item) => [self::lineIdentity($item->getAttributes()) => $item->getKey()]);
         $replacementIds = $previousItems->mapWithKeys(fn ($item) => [
-            $item->getKey() => $newIds->get(self::lineIdentity($item->getAttributes())),
+            $item->getKey() => $renamedItems[$item->getKey()] ?? $newIds->get(self::lineIdentity($item->getAttributes())),
         ]);
 
         foreach ($breakdowns as $row) {
@@ -175,6 +175,13 @@ class YarnConsumptionSheet
                     }
                 } elseif (isset($quantityKeys[$key])) {
                     $remappedQuantities[$key] = $quantity;
+                }
+            }
+            foreach ($previousItems as $item) {
+                $newId = $renamedItems[$item->getKey()] ?? null;
+                $oldKey = self::quantityKey($item->combo_name, $item->colour_id, $item->size_id);
+                if ($newId !== null && array_key_exists($oldKey, $quantities)) {
+                    $remappedQuantities['line:'.$newId] ??= $quantities[$oldKey];
                 }
             }
             $suppliers = [];

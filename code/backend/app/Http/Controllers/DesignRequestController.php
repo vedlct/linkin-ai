@@ -149,6 +149,7 @@ class DesignRequestController extends Controller
             'sheet_details.size_ratio' => ['nullable', 'string', 'max:255'],
             'sheet_details.sheet_date' => ['nullable', 'date_format:Y-m-d'],
             'lines' => ['required', 'array', 'min:1'],
+            'lines.*.source_item_id' => ['sometimes', 'required', 'integer', 'distinct'],
             'lines.*.material_id' => ['nullable', 'integer'],
             'lines.*.uom_id' => ['nullable', 'integer'],
             'lines.*.consumption_per_unit' => ['required', 'numeric'],

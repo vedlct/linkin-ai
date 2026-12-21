@@ -5418,6 +5418,7 @@ export const linkinApi = baseApi.injectEndpoints({
         id: number
         sheet_details?: DesignSheetDetails
         lines: Array<{
+          source_item_id?: number
           material_id?: number
           uom_id?: number
           consumption_per_unit: number

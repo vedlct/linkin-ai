@@ -103,7 +103,31 @@ class ConsumptionHandoverTest extends TestCase
         $this->assertSame(1071, json_decode($edit->new_values, true)['quantities']['combo:silver combo']);
     }
 
-    private function sheet(string $merch, string $design, array $extraLines = []): array
+    public function test_renamed_combo_keeps_the_merchandiser_breakdown(): void
+    {
+        ['token' => $merch] = $this->signIn('merch@linkin.ai', companyId: 1);
+        ['token' => $design] = $this->signIn('design@linkin.ai', companyId: 1);
+        $sheet = $this->sheet($merch, $design, approve: false);
+        $line = $sheet['lines'][0];
+        $url = '/api/v1/design-requests/'.$sheet['id'];
+        $this->putJson($url.'/breakdowns', [
+            'po_number' => 'RENAME-COMBO',
+            'quantities' => ['combo:silver combo' => 75],
+            'suppliers' => [(string) $line['id'] => 'Supplier A'],
+        ], $this->as($merch))->assertOk();
+        $this->postJson($url.'/reject', ['reason' => 'Rename the combo'], $this->as($merch))->assertOk();
+
+        $replacement = ['source_item_id' => $line['id'], 'combo_name' => 'Spring Stripe'] + $line;
+        $this->putJson($url.'/lines', ['lines' => [$replacement]], $this->as($design))->assertOk();
+        $updated = $this->postJson($url.'/submit', [], $this->as($design))->assertOk()
+            ->assertJsonPath('data.lines.0.combo_name', 'Spring Stripe')
+            ->assertJsonPath('data.lines.0.quantity_key', 'combo:spring stripe')->json('data.lines.0.id');
+        $this->getJson($url.'/breakdowns', $this->as($merch))->assertOk()
+            ->assertJsonPath('data.0.quantities.line:'.$updated, 75)
+            ->assertJsonPath('data.0.suppliers.'.$updated, 'Supplier A');
+    }
+
+    private function sheet(string $merch, string $design, array $extraLines = [], bool $approve = true): array
     {
         $style = $this->makeStyle();
         $id = $this->postJson('/api/v1/design-requests', ['style_id' => $style], $this->as($merch))
@@ -116,7 +140,9 @@ class ConsumptionHandoverTest extends TestCase
             'consumption_per_unit' => 2.48 / 12, 'wastage_pct' => 10,
         ], ...$extraLines]], $this->as($design))->assertOk();
         $sheet = $this->postJson("/api/v1/design-requests/{$id}/submit", [], $this->as($design))->assertOk()->json('data');
-        $this->postJson("/api/v1/design-requests/{$id}/approve", [], $this->as($merch))->assertOk();
+        if ($approve) {
+            $this->postJson("/api/v1/design-requests/{$id}/approve", [], $this->as($merch))->assertOk();
+        }
 
         return $sheet;
     }

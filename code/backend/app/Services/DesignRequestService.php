@@ -493,11 +493,13 @@ class DesignRequestService
             $this->assertValidLines($lines);
 
             $previousItems = $request->items()->orderBy('item_id')->get();
+            $previousById = $previousItems->keyBy('item_id');
+            $renamedItems = [];
             $before = ConsumptionAudit::recipe($request, $previousItems);
             $request->items()->delete();
 
             foreach ($lines as $line) {
-                $request->items()->create([
+                $item = $request->items()->create([
                     'material_id' => $line['material_id'],
                     'colour_id' => $line['colour_id'] ?? null,
                     'size_id' => $line['size_id'] ?? null,
@@ -511,12 +513,19 @@ class DesignRequestService
                     'wastage_pct' => $line['wastage_pct'] ?? 0,
                     'remarks' => $line['remarks'] ?? null,
                 ]);
+                $previous = $previousById->get($line['source_item_id'] ?? null);
+                if ($previous && $previous->combo_name && $item->combo_name
+                    && $previous->combo_name !== $item->combo_name
+                    && YarnConsumptionSheet::lineIdentity($item->getAttributes())
+                        === YarnConsumptionSheet::lineIdentity(array_replace($previous->getAttributes(), ['combo_name' => $item->combo_name]))) {
+                    $renamedItems[$previous->getKey()] = $item->getKey();
+                }
             }
 
             // Filling in a sheet that was sent back puts it back in play; the
             // rejection reason stays until somebody looks at it again.
             if ($previousItems->isNotEmpty()) {
-                YarnConsumptionSheet::reconcileBreakdowns($request, $previousItems);
+                YarnConsumptionSheet::reconcileBreakdowns($request, $previousItems, renamedItems: $renamedItems);
             }
             if ($request->status === 'Rejected') {
                 $request->status = 'Draft';
