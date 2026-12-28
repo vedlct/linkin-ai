@@ -270,11 +270,14 @@ class ProductionFlowTest extends TestCase
     {
         $date = now()->toDateString();
         $url = '/api/v1/production/flow/daily-report/extras';
+        // The month adds up every day typed so far; the test database keeps earlier runs' days.
+        $before = (int) DB::table('prod_daily_extras')->where('company_id', 1)->where('item_code', 'side_joint')
+            ->whereBetween('report_date', [now()->startOfMonth()->toDateString(), $date])->where('report_date', '!=', $date)->sum('qty');
 
         $this->putJson($url, ['date' => $date, 'items' => ['trim_zipper' => 8038, 'side_joint' => 2292], 'remarks' => [$this->po => 'OT-4850']], $this->as($this->token))
             ->assertOk()
             ->assertJsonPath('data.extras.trim_zipper.today', 8038)
-            ->assertJsonPath('data.extras.side_joint.month', 2292);
+            ->assertJsonPath('data.extras.side_joint.month', $before + 2292);
 
         $this->assertSame('OT-4850', DB::table('prod_report_remarks')->where('po_id', $this->po)->value('remark'));
 

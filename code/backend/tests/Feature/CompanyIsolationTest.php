@@ -70,6 +70,27 @@ class CompanyIsolationTest extends TestCase
         );
     }
 
+    public function test_the_administrator_lists_both_factories_orders_and_nobody_else_does(): void
+    {
+        // Numbers repeat between the two series, so the orders are told apart by id.
+        $latest = fn (int $company) => DB::table('purchase_orders')->where('company_id', $company)
+            ->whereNull('deleted_at')->orderByDesc('po_id')->first(['po_id', 'po_number']);
+        $bwsl = $latest(1);
+        $disl = $latest(2);
+        $this->assertNotNull($bwsl, 'The demo data should contain a BWSL order.');
+        $this->assertNotNull($disl, 'The demo data should contain a DISL order.');
+
+        ['token' => $admin] = $this->signIn('admin@linkin.ai', companyId: 1);
+        ['token' => $merch] = $this->signIn('merch@linkin.ai', companyId: 1);
+        $found = fn (string $token, object $order) => collect(
+            $this->getJson('/api/v1/orders?per_page=1000&search='.urlencode($order->po_number), $this->as($token))->assertOk()->json('data')
+        )->firstWhere('po_id', $order->po_id);
+
+        $this->assertSame('BWSL', $found($admin, $bwsl)['schedule']['factory'] ?? null, "The administrator's list has BWSL's orders.");
+        $this->assertSame('DSIL', $found($admin, $disl)['schedule']['factory'] ?? null, "The administrator's list has DSIL's orders, marked DSIL.");
+        $this->assertNull($found($merch, $disl), 'Anyone else lists only the company they act in.');
+    }
+
     public function test_switching_company_keeps_the_same_token(): void
     {
         ['token' => $token] = $this->signIn('merch@linkin.ai', companyId: 1);

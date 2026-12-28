@@ -1,5 +1,6 @@
 import { Menu, Moon, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react"
 
+import { CompanySwitcher } from "@/components/shared/company-switcher"
 import { NotificationDropdown } from "@/components/shared/notification-dropdown"
 import { UserMenu } from "@/components/shared/user-menu"
 import { Button } from "@/components/ui/button"
@@ -55,6 +56,7 @@ export function AppHeader() {
         >
           {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </Button>
+        {user ? <CompanySwitcher user={user} /> : null}
         <NotificationDropdown />
         {user ? <UserMenu user={user} className="hidden lg:block" /> : null}
       </div>

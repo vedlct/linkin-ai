@@ -51,9 +51,21 @@ class PurchaseOrderController extends Controller
             'with_materials' => ['nullable', 'boolean'],
         ]);
 
-        $page = PurchaseOrder::query()
-            ->with(['buyer:buyer_id,buyer_code,buyer_name', 'style', 'status.stage', 'gauge',
-                'createdBy:user_id,full_name', 'brand:brand_id,brand_name'])
+        // The administrator's list is both factories' orders together, each
+        // marked with its factory; working on one is still done in its own
+        // company, so everything else keeps the company boundary.
+        $both = ActingContext::user()?->role?->role_code === 'super_admin';
+
+        // The other factory's orders keep their own buyers and styles too.
+        $across = fn ($q) => $both ? $q->acrossCompanies() : $q;
+
+        $page = ($both ? PurchaseOrder::query()->withoutCompanyScope() : PurchaseOrder::query())
+            ->with([
+                'buyer' => fn ($q) => $across($q)->select('buyer_id', 'buyer_code', 'buyer_name'),
+                'style' => $across,
+                'status.stage', 'gauge',
+                'createdBy:user_id,full_name', 'brand:brand_id,brand_name',
+            ])
             ->when($filters['status_id'] ?? null, fn ($q, $v) => $q->where('status_id', $v))
             ->when($filters['status_code'] ?? null, fn ($q, $v) => $q->whereHas(
                 'status', fn ($s) => $s->where('status_code', $v)
@@ -61,13 +73,13 @@ class PurchaseOrderController extends Controller
             ->when($filters['buyer_id'] ?? null, fn ($q, $v) => $q->where('buyer_id', $v))
             ->when($filters['style_id'] ?? null, fn ($q, $v) => $q->where('style_id', $v))
             ->when($filters['order_type'] ?? null, fn ($q, $v) => $q->where('order_type', $v))
-            ->when($filters['search'] ?? null, function ($q, $v) {
-                $q->where(function ($w) use ($v) {
+            ->when($filters['search'] ?? null, function ($q, $v) use ($across) {
+                $q->where(function ($w) use ($v, $across) {
                     $w->where('po_number', 'like', "%{$v}%")
                         ->orWhere('item_name_code', 'like', "%{$v}%")
                         ->orWhere('schedule_buyer_label', 'like', "%{$v}%")
-                        ->orWhereHas('style', fn ($s) => $s->where('style_no', 'like', "%{$v}%"))
-                        ->orWhereHas('buyer', fn ($b) => $b->where('buyer_name', 'like', "%{$v}%"));
+                        ->orWhereHas('style', fn ($s) => $across($s)->where('style_no', 'like', "%{$v}%"))
+                        ->orWhereHas('buyer', fn ($b) => $across($b)->where('buyer_name', 'like', "%{$v}%"));
                 });
             })
             // A merchandiser's list is their own orders, as on My PO.

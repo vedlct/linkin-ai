@@ -62,8 +62,9 @@ export const ENTRY_SECTIONS: EntrySection[] = [
     fields: [
       { key: "style_no", sl: 1, head: "STY/ART/ORD#", full: "Style / article / order number" },
       { key: "order_date", full: "Order date" },
+      // The CCD a buyer PO gives is the shipment date the sheet plans by; it
+      // is still kept on the order, but not asked for as a date of its own.
       { key: "delivery_date", full: "PO Shipment Date", fromBuyerPo: true },
-      { key: "ccd", full: "CCD Date", fromBuyerPo: true },
       { key: "schedule_month", full: "Master schedule month" },
     ],
   },
@@ -91,13 +92,13 @@ export const ENTRY_SECTIONS: EntrySection[] = [
       local: [
         { key: "yarn_local_status", sl: 6, head: "TEN. YRN IN-HOUSE DT LOC", full: "Tentative yarn in-house date (local)", wide: true },
         { key: "yarn_local_month", sl: 22, head: "LOC", full: "Local yarn month" },
-        { key: "lead_time_local_days", sl: 15, head: "LT FOR LOC YRN", full: "Lead time for local yarn (days)" },
+        { key: "lead_time_local_days", sl: 15, head: "LT FOR LOC YRN", full: "Days from local yarn start to PO shipment" },
         { key: "projected_local_start", sl: 13, head: "PROJECTED LOC YRN PROD. START APPX", full: "Local yarn goes to production (approx.)", wide: true },
       ],
       imported: [
         { key: "yarn_import_status", sl: 7, head: "TEN. YRN IN-HOUSE DT IMP", full: "Tentative yarn in-house date (imported)", wide: true },
         { key: "yarn_import_month", sl: 23, head: "IMP", full: "Imported yarn month" },
-        { key: "lead_time_import_days", sl: 16, head: "LT FOR IMP YRN", full: "Lead time for imported yarn (days)" },
+        { key: "lead_time_import_days", sl: 16, head: "LT FOR IMP YRN", full: "Days from imported yarn start to PO shipment" },
         { key: "projected_import_start", sl: 14, head: "PROJECTED IMP YRN PROD. START APPX", full: "Imported yarn goes to production (approx.)", wide: true },
       ],
     },

@@ -69,6 +69,8 @@ function valueOf(order: PurchaseOrder, key: string): string {
       return getTextValue(order.styleNo)
     case "order_date":
       return day(order.createdAt)
+    case "delivery_date":
+      return day(order.deliveryDate)
     case "schedule_month":
       return month(s?.month)
     case "schedule_buyer_label":

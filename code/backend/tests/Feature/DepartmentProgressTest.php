@@ -23,7 +23,11 @@ class DepartmentProgressTest extends TestCase
 
     private function listed(int $poId, string $token): array
     {
-        return collect($this->getJson('/api/v1/orders?with_materials=1&per_page=200', $this->as($token))->assertOk()->json('data'))
+        // Searched by its number: the test database keeps every run's orders,
+        // some dated years ahead, so the newest is not always on page one.
+        $number = DB::table('purchase_orders')->where('po_id', $poId)->value('po_number');
+
+        return collect($this->getJson('/api/v1/orders?with_materials=1&per_page=200&search='.urlencode($number), $this->as($token))->assertOk()->json('data'))
             ->firstWhere('po_id', $poId);
     }
 

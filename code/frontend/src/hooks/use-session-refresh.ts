@@ -17,9 +17,12 @@ export function useSessionRefresh() {
   const dispatch = useAppDispatch()
   const session = useAppSelector((state) => state.auth.session)
 
-  const { data } = useGetMeQuery(undefined, { skip: !session })
+  const { data, isFetching } = useGetMeQuery(undefined, { skip: !session })
 
   useEffect(() => {
+    // An answer being replaced says nothing new — after a switch of company it
+    // still names the company left, and would undo the switch until it arrived.
+    if (isFetching) return
     // Only ever an update of who is signed in now. An answer left over from
     // somebody signed in earlier in this tab carries their tokens, and taking
     // it signed the new person in as the old one.
@@ -30,5 +33,5 @@ export function useSessionRefresh() {
     if (JSON.stringify(data.user) !== JSON.stringify(session.user)) {
       dispatch(setSession({ ...session, user: data.user }))
     }
-  }, [data, session, dispatch])
+  }, [data, isFetching, session, dispatch])
 }

@@ -3036,16 +3036,23 @@ export const linkinApi = baseApi.injectEndpoints({
         return { data: { signedOut: true } }
       },
     }),
-    switchCompany: builder.mutation<unknown, number>({
+    // The person as they stand in the company switched to.
+    switchCompany: builder.mutation<User, number>({
       async queryFn(companyId) {
         return request(async () => {
           const response = await api.post("/auth/switch-company", {
             company_id: companyId,
           })
-          return { data: response.data.data }
+          return { data: toSessionUser(response.data.data) }
         })
       },
-      invalidatesTags: ["Dashboard", "Merchandise", "Yarn", "Store", "Reports"],
+      // Every list is the acting company's, so all of them are read again —
+      // and Auth, so the session learns which company it is in now.
+      invalidatesTags: [
+        "Auth", "Admin", "Dashboard", "Merchandise", "PoDocument", "Sample", "Budget", "SupplierPi",
+        "Requirement", "Commercial", "Yarn", "Store", "Production", "Quality", "Capacity", "PreBooking",
+        "Reports", "Shipment", "Masters", "MasterSchedule", "Design", "Stock", "Notifications",
+      ],
     }),
     forgotPassword: builder.mutation<{ message: string }, ForgotPasswordPayload>({
       async queryFn(payload) {

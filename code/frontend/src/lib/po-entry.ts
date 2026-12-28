@@ -1,6 +1,5 @@
 import type { ApiError } from "@/lib/api"
 import type { CreateOrderRequest } from "@/lib/adapters/purchase-order"
-import { buyerLabel } from "@/lib/byr-name"
 import type { PoDocument, PoFormField, ReferenceData, ReferenceOption } from "@/services/linkin-api"
 import type { PurchaseOrder } from "@/types/modules"
 import { buyerPoDates } from "./buyer-po-batch"
@@ -20,6 +19,32 @@ export const emptyOrderForm: PurchaseOrderFormValues = { buyerId: "", styleId: "
 
 /** Columns the database works out: on the form to be read, never sent. */
 export const WORKED_OUT_COLUMNS = new Set(["total_minutes"])
+
+/** The month sheet a date falls on, as the form keeps it: 2027-02-07 → 2027-02-01. */
+export function monthOf(date: string | null | undefined) {
+  const month = (date ?? "").trim().match(/^\d{4}-\d{2}/)?.[0]
+  return month ? `${month}-01` : ""
+}
+
+/**
+ * LT FOR LOC YRN and LT FOR IMP YRN: the days from the yarn going to
+ * production to the PO shipment date, worked out as the sheet works them out.
+ * Sent with the order, so each is keyed to the start date it counts from.
+ */
+export const LEAD_TIMES: Record<string, string> = {
+  lead_time_local_days: "projected_local_start",
+  lead_time_import_days: "projected_import_start",
+}
+
+/** Whole days from one date to a later one; null when either is missing or the order is backwards. */
+export function daysBetween(from: string | null | undefined, to: string | null | undefined) {
+  const day = (value: string | null | undefined) => {
+    const date = (value ?? "").trim().match(/^\d{4}-\d{2}-\d{2}/)?.[0]
+    return date ? Date.parse(`${date}T00:00:00Z`) : Number.NaN
+  }
+  const days = Math.round((day(to) - day(from)) / 86_400_000)
+  return Number.isFinite(days) ? days : null
+}
 
 /** Read the server's own words out of a refusal. */
 export function messageOf(error: unknown, fallback: string) {
@@ -78,7 +103,7 @@ export function getOrderFormValues(
     total_minutes: order.schedule?.total_minutes?.toString() ?? "",
     gauge: (order.gauge ?? "").replace(/\s*GG$/i, ""),
     // The master schedule's columns, read where the sheet reads them.
-    schedule_month: order.schedule?.month ?? "",
+    schedule_month: monthOf(order.schedule?.month),
     inspection_date: order.schedule?.inspection_date ?? "",
     yarn_local_status: order.schedule?.yarn_local_status ?? "",
     yarn_import_status: order.schedule?.yarn_import_status ?? "",
@@ -205,9 +230,9 @@ export function toOrderRequest(
  *
  * The reading and the form share one catalogue, so most of it goes straight
  * across by field_key. What does not is worked out as the sheet works it out:
- * BYR NAME as the sheet already names this buyer, the inspection date from the
- * delivery date where the PO gives no other, the month sheet from that date,
- * and the factory from the production site. Where one PO orders several styles,
+ * the PO Shipment Date from the CCD, the inspection date from it where the PO
+ * gives no other, the month sheet from the shipment date, and the factory from
+ * the production site. BYR NAME is left for the merchandiser. Where one PO orders several styles,
  * `style` picks one and the quantity is that style's own lines.
  */
 export function getReadingFormValues(
@@ -248,11 +273,13 @@ export function getReadingFormValues(
 
   values.gauge = get("gauge").replace(/\s*GG$/i, "")
   values.order_date = (doc.order_date ?? get("order_date")).slice(0, 10)
+  // The CCD the PO gives is the PO Shipment Date the sheet plans by; a PO
+  // with no CCD keeps its own shipment date. The month sheet follows it.
   const { shipmentDate, ccdDate } = buyerPoDates(doc)
-  values.delivery_date = shipmentDate
+  values.delivery_date = ccdDate || shipmentDate
   values.ccd = ccdDate
   values.inspection_date = get("inspection_date") || values.delivery_date
-  if (values.inspection_date) values.schedule_month = `${values.inspection_date.slice(0, 7)}-01`
+  values.schedule_month = monthOf(values.delivery_date)
   if ("currency" in values && !values.currency && doc.currency_code) values.currency = doc.currency_code
   if (doc.unit_price !== null && doc.unit_price !== undefined && !values.unit_price) values.unit_price = String(Number(doc.unit_price))
 
@@ -264,12 +291,9 @@ export function getReadingFormValues(
   const kind = get("order_type").toUpperCase()
   values.order_type = /SAMPLE/.test(kind) || /^SO/.test(values.po_number) ? "SAMPLE" : "BULK"
 
-  if (options.merchandiser) {
-    values.merchandiser_name = options.merchandiser.toUpperCase()
-    values.schedule_buyer_label =
-      buyerLabel([get("brand"), doc.buyer, doc.detected_buyer_text], options.merchandiser, options.labels ?? []) ??
-      (doc.buyer ? `${doc.buyer.split("/")[0].trim().toUpperCase()}- ${options.merchandiser.toUpperCase()}` : "")
-  }
+  // BYR NAME is the merchandiser's to pick, not the reader's guess.
+  values.schedule_buyer_label = ""
+  if (options.merchandiser) values.merchandiser_name = options.merchandiser.toUpperCase()
 
   if (!values.remarks && values.po_number && values.po_number !== style) values.remarks = `BUYER PO ${values.po_number}`
 

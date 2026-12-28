@@ -34,9 +34,13 @@ import {
   type EntryTone,
 } from "@/lib/po-entry-layout"
 import { useAuth } from "@/hooks/use-auth"
+import { companyForFactory, factoryLabel, useCompanySwitch } from "@/lib/company"
 import {
+  LEAD_TIMES,
   WORKED_OUT_COLUMNS,
+  daysBetween,
   emptyOrderForm,
+  monthOf,
   getOrderFormValues,
   getReadingFormValues,
   messageOf,
@@ -99,6 +103,21 @@ type Kind =
   | { kind: "date" }
   | { kind: "textarea" }
   | { kind: "worked" }
+  | { kind: "month" }
+  | { kind: "lead"; from: string }
+
+/** The month sheets to pick from: a year back to two years ahead, and the one already chosen. */
+function monthChoices(value: string) {
+  const now = new Date()
+  const months = Array.from({ length: 37 }, (_, i) =>
+    new Date(Date.UTC(now.getFullYear(), now.getMonth() - 12 + i, 1)).toISOString().slice(0, 10)
+  )
+  if (value && !months.includes(value)) months.push(value)
+  return months.sort()
+}
+
+const monthName = (value: string) =>
+  new Date(`${value}T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })
 
 function kindOf(
   key: string,
@@ -117,6 +136,8 @@ function kindOf(
     return { kind: "reference", options: asOptions(reference?.styles) }
   if (field?.maps_to_column && WORKED_OUT_COLUMNS.has(field.maps_to_column))
     return { kind: "worked" }
+  if (key === "schedule_month") return { kind: "month" }
+  if (LEAD_TIMES[key]) return { kind: "lead", from: LEAD_TIMES[key] }
 
   const options = field?.options
   if (Array.isArray(options)) return { kind: "pills", options }
@@ -456,7 +477,7 @@ function EntryFieldBlock({
                 PO
               </span>
             ) : null}
-            {kind.kind === "worked" ? (
+            {kind.kind === "worked" || kind.kind === "lead" ? (
               <span className="rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-violet-700 uppercase dark:border-violet-400/30 dark:bg-violet-400/10 dark:text-violet-200">
                 Auto
               </span>
@@ -513,6 +534,28 @@ function EntryFieldBlock({
             />
           )}
         />
+      ) : kind.kind === "month" ? (
+        <Controller
+          control={control}
+          name={entry.key}
+          render={({ field: f }) => (
+            <select
+              id={id}
+              value={f.value ?? ""}
+              onChange={(event) => f.onChange(event.target.value)}
+              className={cn(CONTROL, f.value ? "font-semibold" : "text-muted-foreground")}
+            >
+              <option value="">— choose a month —</option>
+              {monthChoices(f.value ?? "").map((month) => (
+                <option key={month} value={month}>
+                  {monthName(month)}
+                </option>
+              ))}
+            </select>
+          )}
+        />
+      ) : kind.kind === "lead" ? (
+        <LeadTimeBox id={id} name={entry.key} from={kind.from} control={control} />
       ) : kind.kind === "worked" ? (
         <div
           id={id}
@@ -586,6 +629,44 @@ function EntryFieldBlock({
 
       {missing ? (
         <p className="text-xs font-medium text-rose-600">Needed to save.</p>
+      ) : null}
+    </div>
+  )
+}
+
+/** LT FOR LOC / IMP YRN: worked out from the two dates, shown and sent, not typed. */
+function LeadTimeBox({
+  id,
+  name,
+  from,
+  control,
+}: {
+  id: string
+  name: string
+  from: string
+  control: Control<PurchaseOrderFormValues>
+}) {
+  const [days, start, shipment] = useWatch({ control, name: [name, from, "delivery_date"] }) as string[]
+  const counted = daysBetween(start, shipment)
+
+  return (
+    <div className="space-y-1">
+      <div
+        id={id}
+        className="flex h-9 items-center justify-between gap-2 rounded-lg border border-dashed border-violet-300 bg-violet-50/60 px-3 dark:border-violet-400/30 dark:bg-violet-400/5"
+      >
+        <span className="flex min-w-0 items-center gap-1.5 truncate text-[11px] text-violet-700 dark:text-violet-300">
+          <Calculator className="size-3.5 shrink-0" aria-hidden />
+          PO Shipment Date − start date
+        </span>
+        <span className="shrink-0 text-base font-bold text-violet-900 tabular-nums dark:text-violet-100">
+          {days ? `${days} days` : "—"}
+        </span>
+      </div>
+      {counted !== null && counted < 0 ? (
+        <p className="text-xs font-medium text-rose-600">The PO Shipment Date is before the start date.</p>
+      ) : counted === null && !days ? (
+        <p className="text-[11px] text-muted-foreground">Fills in once both dates are set.</p>
       ) : null}
     </div>
   )
@@ -730,16 +811,44 @@ export function PoEntryPage() {
     useCreateMerchandiseOrderMutation()
   const [updateOrder, { isLoading: updating }] =
     useUpdateMerchandiseOrderMutation()
+  const { switchTo } = useCompanySwitch()
 
   const {
     register,
     handleSubmit,
     getValues,
+    setValue,
     reset,
     control,
     formState: { errors },
   } = useForm<PurchaseOrderFormValues>({ defaultValues: emptyOrderForm })
   const values = useWatch({ control }) as PurchaseOrderFormValues
+
+  // The month sheet follows the PO Shipment Date until somebody picks another.
+  const followedMonth = useRef("")
+  useEffect(() => {
+    const month = monthOf(values.delivery_date)
+    const chosen = getValues("schedule_month") ?? ""
+    if (month && chosen !== month && (chosen === "" || chosen === followedMonth.current)) {
+      setValue("schedule_month", month, { shouldDirty: true })
+    }
+    followedMonth.current = month
+  }, [values.delivery_date, getValues, setValue])
+
+  // LT FOR LOC / IMP YRN: PO Shipment Date less the yarn's production start.
+  const { delivery_date: shipment, projected_local_start: localStart, projected_import_start: importStart } = values
+  useEffect(() => {
+    const starts: Record<string, string | undefined> = {
+      projected_local_start: localStart,
+      projected_import_start: importStart,
+    }
+    for (const [key, from] of Object.entries(LEAD_TIMES)) {
+      const days = daysBetween(starts[from], shipment)
+      if (days === null) continue
+      const next = days >= 0 ? String(days) : ""
+      if ((getValues(key) ?? "") !== next) setValue(key, next, { shouldDirty: true })
+    }
+  }, [shipment, localStart, importStart, getValues, setValue])
   // Local yarn, imported, or both: chosen first, so only that half is asked.
   const [yarnSource, setYarnSource] = useState<
     "local" | "imported" | "both" | null
@@ -786,7 +895,6 @@ export function PoEntryPage() {
       labels: buyerLabels,
     })
     defaults.order_qty = draft.quantity === null ? "" : String(draft.quantity)
-    if (draft.shipmentDate) defaults.schedule_month = `${draft.shipmentDate.slice(0, 7)}-01`
     if ("composition" in defaults && (draft.composition || draft.sources.length > 1)) defaults.composition = draft.composition
     if ("schedule_yarn_composition" in defaults && draft.sources.length > 1) defaults.schedule_yarn_composition = draft.composition
     if (draft.needsNewNumber) {
@@ -965,6 +1073,16 @@ export function PoEntryPage() {
         return
       }
     }
+
+    // DSIL ORD put the order in the other factory's books: go there, so the
+    // list it lands on shows it.
+    const factory = companyForFactory(user, result.data.schedule?.factory)
+    if (factory && factory.id !== user?.actingCompanyId && (await switchTo(factory))) {
+      toast.info(`This PO runs in ${factoryLabel(factory)}, so you are now working in ${factoryLabel(factory)}.`, {
+        description: "Switch back with the factory buttons at the top.",
+        duration: 9000,
+      })
+    }
     navigate(backTo)
   }
 
@@ -1130,7 +1248,7 @@ export function PoEntryPage() {
               >
                 <span className="block font-semibold">{draft.style || "Style not read"}</span>
                 <span className="block whitespace-nowrap text-xs">
-                  Ship {draft.shipmentDate || "—"} · CCD {draft.ccdDate || "—"}
+                  Ship {draft.ccdDate || draft.shipmentDate || "—"}
                 </span>
                 <span className="block max-w-52 truncate text-xs">
                   {draft.sources.length > 1 ? `${draft.sources.length} POs · ${draft.sources[0].document.buyer ?? ""}` : draft.poNumbers[0] || draft.sources[0].document.file_name}

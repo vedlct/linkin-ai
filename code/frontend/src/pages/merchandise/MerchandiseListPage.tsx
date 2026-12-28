@@ -1,5 +1,5 @@
 import { CheckCircle2, ClipboardList, Eye, Factory, FileUp, Globe2, PackageCheck, Pencil, Send, Trash2 } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react"
 import { useForm } from "react-hook-form"
 import { useNavigate, useSearchParams } from "react-router"
 import { toast } from "sonner"
@@ -14,6 +14,7 @@ import { SearchFilterBar } from "@/components/shared/search-filter-bar"
 import { useAuth } from "@/hooks/use-auth"
 import { DepartmentUpdateButton } from "@/components/shared/department-progress"
 import { SendToMenu } from "@/components/shared/send-to"
+import { companyForFactory, factoryLabel, useCompanySwitch } from "@/lib/company"
 import { sendPending } from "@/lib/send-pending"
 import { UnsentEditsPanel } from "@/pages/merchandise/UnsentEditsPanel"
 import { withFormColumns } from "@/lib/po-list-form-columns"
@@ -285,6 +286,20 @@ export function MerchandiseListPage() {
       else next.delete(id)
       return next
     })
+  // The administrator's list is both factories': an order of the other one is
+  // marked, and worked on after switching to it, so it runs in its own books.
+  const { switchTo, switching } = useCompanySwitch()
+  const showFactory = user?.role === "super_admin"
+  const elsewhere = useCallback(
+    (po: PurchaseOrder) => {
+      const acting = user?.companies.find((company) => company.id === user.actingCompanyId)
+      const factory = po.schedule?.factory
+      return showFactory && acting && factory && factory !== factoryLabel(acting)
+        ? companyForFactory(user, factory) ?? null
+        : null
+    },
+    [showFactory, user]
+  )
   const pendingByOrder = useMemo(
     () => new Map((pending?.orders ?? []).map((order) => [String(order.po_id), order])),
     [pending]
@@ -393,6 +408,8 @@ export function MerchandiseListPage() {
   // A new search or filter can leave fewer pages than the one being looked at.
   const safePage = Math.min(pageIndex, pageCount - 1)
   const pagedOrders = displayedOrders.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
+  // Sent to the master schedule from the factory they are in.
+  const pickable = pagedOrders.filter((po) => elsewhere(po) === null)
 
   // Creating and editing an order are a page of their own, laid out as the
   // GM's field sheet; see PoEntryPage.
@@ -486,6 +503,7 @@ export function MerchandiseListPage() {
                     type="checkbox"
                     className="size-3.5 accent-indigo-600"
                     checked={picked.has(String(row.id))}
+                    disabled={elsewhere(row) !== null}
                     onChange={(event) => togglePick(String(row.id), event.target.checked)}
                     aria-label={`Select ${row.poNumber}`}
                   />
@@ -512,12 +530,26 @@ export function MerchandiseListPage() {
                     {row.scheduleState === "not_sent" ? "Not sent" : row.scheduleState === "waiting" ? "Waiting for GM" : "On schedule"}
                   </span>
                 ) : null}
+                {showFactory && row.schedule?.factory ? (
+                  <span
+                    title="Factory"
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold tracking-wide",
+                      row.schedule.factory === "DSIL"
+                        ? "bg-violet-100 text-violet-800 dark:bg-violet-400/15 dark:text-violet-200"
+                        : "bg-sky-100 text-sky-800 dark:bg-sky-400/15 dark:text-sky-200"
+                    )}
+                  >
+                    <Factory className="size-3" aria-hidden />
+                    {row.schedule.factory}
+                  </span>
+                ) : null}
               </div>
             ),
           }
           : column
       ),
-    [workflowMetrics, picked]
+    [workflowMetrics, picked, showFactory, elsewhere]
   )
 
   // The columns as the order form names them, grouped by its sections, in
@@ -728,11 +760,11 @@ export function MerchandiseListPage() {
           <input
             type="checkbox"
             className="size-3.5 accent-indigo-600"
-            checked={pagedOrders.length > 0 && pagedOrders.every((po) => picked.has(String(po.id)))}
+            checked={pickable.length > 0 && pickable.every((po) => picked.has(String(po.id)))}
             onChange={(event) =>
               setPicked((now) => {
                 const next = new Set(now)
-                for (const po of pagedOrders) {
+                for (const po of pickable) {
                   if (event.target.checked) next.add(String(po.id))
                   else next.delete(String(po.id))
                 }
@@ -740,7 +772,7 @@ export function MerchandiseListPage() {
               })
             }
           />
-          Select all shown ({pagedOrders.length})
+          Select all shown ({pickable.length})
         </label>
         {picked.size ? (
           <>
@@ -796,6 +828,29 @@ export function MerchandiseListPage() {
               "shadow-[-6px_0_10px_-8px_rgba(15,23,42,0.35)]",
             render: (row) => {
               const po = row as PurchaseOrder
+              const there = elsewhere(po)
+              if (there) {
+                return (
+                  <div className="grid gap-1.5">
+                    <p className="text-[11px] text-muted-foreground">
+                      A {factoryLabel(there)} order — its buttons are in {factoryLabel(there)}.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 w-full gap-1.5 rounded-lg border-violet-200 text-xs font-semibold text-violet-700 dark:border-violet-400/30 dark:text-violet-200"
+                      disabled={switching}
+                      onClick={async () => {
+                        if (await switchTo(there)) toast.success(`Now working in ${factoryLabel(there)}.`)
+                      }}
+                    >
+                      <Factory className="size-3.5" />
+                      Work on it in {factoryLabel(there)}
+                    </Button>
+                  </div>
+                )
+              }
               const secondary =
                 "h-8 w-full justify-start gap-1.5 rounded-lg px-2 text-xs"
               const primary =
